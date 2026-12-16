@@ -113,19 +113,18 @@ jobs:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
           : "${KEYSTORE_B64:?Missing ANDROID_KEYSTORE_BASE64}" "${STORE_PASS:?Missing ANDROID_KEYSTORE_PASSWORD}"
-          : "${KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}" "${KEY_PASS:?Missing ANDROID_KEY_PASSWORD}"
+          : "${KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}"
           keystore=$(mktemp "$RUNNER_TEMP/release.XXXXXXXX.p12")
           trap 'rm -f -- "$keystore"' EXIT
           printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$keystore"
           unset KEYSTORE_B64
           java -jar "$ANDROID_HOME/build-tools/34.0.0/lib/apksigner.jar" sign \
             --ks "$keystore" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:STORE_PASS --key-pass env:KEY_PASS \
+            --ks-pass env:STORE_PASS --key-pass env:STORE_PASS \
             --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
             --out signed.apk app-release-unsigned.apk
       - name: Verify the release certificate

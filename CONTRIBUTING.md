@@ -34,7 +34,7 @@ CI builds an unsigned APK and verifies release inputs. A matching version tag at
 
 ### 自动签名 / Automated signing
 
-`release` 环境只允许 `v*` 标签。签名任务使用四项环境 Secrets，分别为 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和 `ANDROID_KEY_PASSWORD`。采用 PKCS12，密钥库仅在签名步骤临时解码，禁止把真实密钥和密码写入仓库。可用环境变量 `ANDROID_CERT_SHA256` 固定预期证书指纹（64 位十六进制，无冒号）。推送版本标签前请核实 main、当前工作流和发布权限。
+`release` 环境只允许 `v*` 标签。签名任务使用三项环境 Secrets，分别为 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD` 和 `ANDROID_KEY_ALIAS`。项目采用单密码 PKCS12，打开密钥库和解锁私钥都使用 `ANDROID_KEYSTORE_PASSWORD`。密钥库仅在签名步骤临时解码，禁止把真实密钥和密码写入仓库。可用环境变量 `ANDROID_CERT_SHA256` 固定预期证书指纹（64 位十六进制，无冒号）。推送版本标签前请核实 main、当前工作流和发布权限。
 
 The signing job runs separately from the build and publishing jobs. Restrict release tag creation to trusted maintainers. A signing or verification error stops publication. Release artifacts include the signed APK, corresponding sources, manifest with the public certificate fingerprint, and SHA-256 list.
 

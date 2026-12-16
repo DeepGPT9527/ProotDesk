@@ -35,7 +35,7 @@ dependencies {
  implementation("androidx.compose.foundation:foundation")
  implementation("androidx.compose.material3:material3")
  implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.4")
- implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+ implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
  implementation("org.nanohttpd:nanohttpd:2.3.1") // BSD-3-Clause; bounded local MCP HTTP transport
  testImplementation("junit:junit:4.13.2")
  testImplementation("org.json:json:20240303")

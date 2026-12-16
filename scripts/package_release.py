@@ -193,6 +193,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apk', type=Path, help='Override the Gradle APK path')
     parser.add_argument('--unsigned', action='store_true', help='Require an unsigned, non-debuggable release APK')
+    parser.add_argument('--actions-build', action='store_true', help='Check the separate Actions artifact digest')
     parser.add_argument('--ci', action='store_true', help='Check a separate CI build without requiring the published digest')
     parser.add_argument('--expected-cert-sha256', help='Require a particular signing certificate digest (hex)')
     parser.add_argument('--check', action='store_true', help='Only verify inputs without writing any release files')
@@ -216,7 +217,8 @@ def main():
     require((summary['version'], summary['versionCode']) == (version, code), 'Stale version in test summary')
     require(summary['jvm'] == dict(suites=len(suites), passed=total, skipped=0, failed=0), 'Stale JVM results')
     if not args.ci:
-        require(summary['localCandidateApkSha256'] == digest, 'Test summary belongs to another APK')
+        digest_key = 'githubActionsApkSha256' if args.actions_build else 'localCandidateApkSha256'
+        require(summary[digest_key] == digest, 'Test summary belongs to another APK')
     metadata.update(apkSHA256=digest, coreSHA256=sha((JNI / 'libcore.so').read_bytes()),
                     sourceFileCount=len(files), kotlinSuites=suites, tests=total)
     print(f"Verified {version} ({code}), {len(files)} files, {total} tests, cert {metadata['signing']['certificateSHA256']}")

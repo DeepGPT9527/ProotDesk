@@ -1,0 +1,9 @@
+<resources>
+    <string name="page_terminal_warning">Plain text. Do not enter passwords.</string>
+    <string name="page_terminal_title">Using the terminal</string>
+    <string name="page_terminal_help">Use this terminal for shell commands and logs. Full-screen tools such as vim or top may display incorrectly. Only the PTY echoes input. Check the output for the command result.\n\nScroll up to pause following. Sending a line resumes it. Even read -s leaves your input visible in the text field.</string>
+    <string name="page_shell_title">Choosing a shell</string>
+    <string name="page_mirror_format">HTTPS hosts, one per line (up to 8)</string>
+    <string name="page_ip_required">Keep at least one IP version enabled.</string>
+    <string name="page_ip_help">IPv6 is off by default. For IPv6 only, turn it on before turning off IPv4.\n\nChanges apply only to new registry connections. Existing connections, container networks and listening ports stay unchanged. This setting does not isolate network traffic.</string>
+</resources>

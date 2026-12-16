@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_title">Settings</string>
+    <string name="settings_back">Back</string>
+    <string name="settings_version">ProotDesk %1$s</string>
+    <string name="settings_version_abi">ProotDesk %1$s · arm64-v8a</string>
+    <string name="settings_connections">Connections</string>
+    <string name="settings_mcp">Local MCP service</string>
+    <string name="settings_mcp_paused">Running · New requests paused</string>
+    <string name="settings_mcp_running">Running</string>
+    <string name="settings_mcp_cleaning">Stopped · Cleaning up</string>
+    <string name="settings_mcp_stopped">Stopped</string>
+    <string name="settings_mcp_lan">%1$s · LAN 0.0.0.0:%2$s</string>
+    <string name="settings_mcp_local">%1$s · Local 127.0.0.1:%2$s</string>
+    <string name="settings_mcp_auto_start">%1$s · Will try to start when the app opens</string>
+
+    <string name="settings_images">Images</string>
+    <string name="settings_download">Image downloads</string>
+    <string name="settings_download_summary">%1$s · %2$s</string>
+    <string name="settings_no_mirrors">No mirrors configured</string>
+    <plurals name="settings_mirror_count">
+        <item quantity="one">%1$d mirror</item>
+        <item quantity="other">%1$d mirrors</item>
+    </plurals>
+    <string name="settings_data">Data</string>
+    <string name="settings_mapping">Mount sources</string>
+    <string name="settings_mapping_summary">App-private files and folders that containers can share</string>
+    <string name="settings_volumes">Volumes</string>
+    <string name="settings_no_volumes">No volumes yet</string>
+    <plurals name="settings_volume_count">
+        <item quantity="one">%1$d volume</item>
+        <item quantity="other">%1$d volumes</item>
+    </plurals>
+
+    <string name="settings_about_section">About</string>
+    <string name="settings_about">Runtime limits and notes</string>
+    <string name="settings_runtime">Runtime</string>
+    <string name="settings_runtime_summary">No root required · ARM64 · App-private storage</string>
+    <string name="settings_network">Networking</string>
+    <string name="settings_network_note">Containers share the phone’s network. There is no network bridge, NAT or -p port mapping. Set the listening address and port for each service.</string>
+    <string name="settings_isolation">Isolation</string>
+    <string name="settings_isolation_note">proot is not a security sandbox. Do not run untrusted images. There is no privilege isolation or limit on CPU or memory use.</string>
+    <string name="settings_persistence">Persistent data</string>
+    <string name="settings_persistence_note">Working directories are separate from persistent data sources. Existing /data is preserved. You can mount files and directories. Deleting a container keeps its volumes and mount sources by default. Uninstalling the app erases all its data.</string>
+    <string name="settings_terminal">Native terminal</string>
+    <string name="settings_terminal_note">The native terminal uses a real PTY for long-running sessions. It handles a limited set of control sequences and displays styled text as plain text. Sessions currently start at 24×80 (rows × columns). Full-screen TUIs and automatic resizing may not work. The input field shows what you type in plain text. Do not enter passwords.</string>
+    <string name="settings_background">Background tasks</string>
+    <string name="settings_background_note">Leaving the terminal or web view keeps Engine tasks running. Android or the device manufacturer’s software may still stop the process. Startup on boot, automatic restarts, Compose and general-purpose backups are unavailable.</string>
+    <string name="settings_disk">Disk space</string>
+    <string name="settings_disk_note">Each image pull can unpack up to 8 GiB and 500,000 entries. Creating a container copies the rootfs. Data copies made during upgrades also take up space. Image archives do not back up volume data.</string>
+</resources>

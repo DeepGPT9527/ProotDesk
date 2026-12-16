@@ -1,0 +1,35 @@
+<resources>
+    <string name="action_new_pull">拉取新镜像</string>
+    <string name="action_new_empty">本机还没有镜像。先拉取或导入一个镜像，再用它创建容器。</string>
+    <string name="action_new_search">搜索本机镜像</string>
+    <string name="action_new_query">仓库、标签、摘要或 ID</string>
+    <string name="action_new_clear">清除镜像搜索</string>
+    <string name="action_new_retry">清空搜索，或先拉取/导入所需镜像。</string>
+    <string name="action_import_title">导入本机镜像归档</string>
+    <string name="action_import_choose">选择归档</string>
+    <string name="action_import_hint">支持 Docker-save / OCI tar 或 tar.gz（tgz）镜像归档。通过系统文件选择器读取，不上传文件，也不请求存储权限。</string>
+    <string name="action_import_reference">选用镜像引用（可选）</string>
+    <string name="action_import_warning">这不是容器数据恢复；映射目录、数据卷和容器内手工改动不由镜像归档恢复。</string>
+    <string name="action_export_title">导出镜像归档</string>
+    <string name="action_export_choose">选择保存位置</string>
+    <string name="action_export_hint">默认 Docker-save，兼容 docker load；也可选择 OCI archive。</string>
+    <string name="action_export_warning">导出仅含镜像层与配置，不包含容器手工改动或挂载数据，不能替代数据备份。</string>
+    <string name="action_pull_creating">创建任务…</string>
+    <string name="action_pull_start">开始拉取</string>
+    <string name="action_pull_failed">创建拉取任务失败</string>
+    <string name="action_pull_label">Docker / OCI 镜像名</string>
+    <string name="action_pull_hint">只拉取 linux/arm64。镜像站可直接填域名路径；任务在后台下载，可暂停、继续或删除任务。</string>
+    <string name="action_delete_pull">删除拉取任务？</string>
+    <string name="action_task_gone">任务已不存在</string>
+    <string name="action_pull_done">任务已完成或已删除，不能作为未完成任务删除。</string>
+    <string name="action_deleting">删除中…</string>
+    <string name="action_delete_task">删除任务</string>
+    <string name="action_pull_close">任务已完成或不存在，请关闭此确认框</string>
+    <string name="action_delete_image">删除镜像？</string>
+    <string name="action_delete_container">删除容器？</string>
+    <string name="action_delete_image_hint">仅删除未被容器引用的镜像。</string>
+    <string name="action_delete_container_hint">将停止容器并永久删除 rootfs、日志和配置；数据卷保留，可在设置里单独删除未引用卷。</string>
+    <string name="action_delete">删除</string>
+    <string name="action_remove_active">先停止当前下载，再删除任务及未完成的暂存文件。保留共享下载缓存和已生成的镜像。</string>
+    <string name="action_remove_paused">删除任务及未完成的暂存文件。保留共享下载缓存和已生成的镜像。</string>
+</resources>

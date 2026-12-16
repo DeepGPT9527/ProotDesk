@@ -1,0 +1,35 @@
+<resources>
+    <string name="action_new_pull">Pull new image</string>
+    <string name="action_new_empty">Pull or import an image before creating a container.</string>
+    <string name="action_new_search">Search local images</string>
+    <string name="action_new_query">Repository, tag, digest or ID</string>
+    <string name="action_new_clear">Clear image search</string>
+    <string name="action_new_retry">Clear the search or pull or import the image first.</string>
+    <string name="action_import_title">Import local image archive</string>
+    <string name="action_import_choose">Choose archive</string>
+    <string name="action_import_hint">Choose a Docker-save or OCI tar, tar.gz or tgz file. The system picker reads it locally without uploading it or requesting storage access.</string>
+    <string name="action_import_reference">Image reference (optional)</string>
+    <string name="action_import_warning">Image archives do not restore mapped folders, volumes or manual changes in containers.</string>
+    <string name="action_export_title">Export image archive</string>
+    <string name="action_export_choose">Choose destination</string>
+    <string name="action_export_hint">Docker-save works with docker load. You can also choose OCI archive.</string>
+    <string name="action_export_warning">Exports contain image layers and configuration only. Back up manual container changes and mounted data separately.</string>
+    <string name="action_pull_creating">Queuing…</string>
+    <string name="action_pull_start">Start pull</string>
+    <string name="action_pull_failed">Could not queue the pull</string>
+    <string name="action_pull_label">Docker / OCI image name</string>
+    <string name="action_pull_hint">Only linux/arm64 images are supported. A registry host and path can be included. You can pause, resume or remove background pulls.</string>
+    <string name="action_delete_pull">Delete pull task?</string>
+    <string name="action_task_gone">Task no longer exists</string>
+    <string name="action_pull_done">This task has finished or was already removed.</string>
+    <string name="action_deleting">Deleting…</string>
+    <string name="action_delete_task">Delete task</string>
+    <string name="action_pull_close">The task has finished or no longer exists. Close this dialog.</string>
+    <string name="action_delete_image">Delete image?</string>
+    <string name="action_delete_container">Delete container?</string>
+    <string name="action_delete_image_hint">Only images unused by containers can be deleted.</string>
+    <string name="action_delete_container_hint">This stops the container and permanently deletes its rootfs, logs and configuration. Volumes are retained. Unused volumes can be deleted separately in Settings.</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_remove_active">Stop the download and remove the task and its incomplete staging files. Shared caches and created images are kept.</string>
+    <string name="action_remove_paused">Remove the task and its incomplete staging files. Shared caches and created images are kept.</string>
+</resources>

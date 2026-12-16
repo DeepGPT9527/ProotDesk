@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notification_channel">容器运行</string>
+    <string name="notification_title">ProotDesk 正在工作</string>
+    <string name="notification_stop">停止容器和 MCP</string>
+    <string name="notification_expanded">%1$s\n操作“%2$s”会停止容器进程及会话、关闭 MCP 监听并收尾其请求，不会暂停 Engine 镜像拉取、容器创建或升级任务。</string>
+    <string name="notification_shared_network">共享手机网络</string>
+    <plurals name="notification_running">
+        <item quantity="other">运行容器 %1$d</item>
+    </plurals>
+    <plurals name="notification_transitioning">
+        <item quantity="other">容器切换 %1$d</item>
+    </plurals>
+    <plurals name="notification_creates">
+        <item quantity="other">容器创建 %1$d</item>
+    </plurals>
+    <plurals name="notification_pulls">
+        <item quantity="other">镜像拉取 %1$d</item>
+    </plurals>
+    <plurals name="notification_upgrades">
+        <item quantity="other">升级任务 %1$d</item>
+    </plurals>
+
+    <string name="notification_mcp_running">MCP 已启用</string>
+    <string name="notification_mcp_running_cleanup">MCP 已启用 · 请求收尾中</string>
+    <string name="notification_mcp_stopped_cleanup">MCP 监听已停用 · 正在收尾</string>
+    <string name="notification_mcp_auto_start">MCP 已停用 · 下次打开 App 尝试恢复</string>
+    <string name="notification_mcp_stopped">MCP 已停用</string>
+    <plurals name="notification_mcp_processing_requests">
+        <item quantity="other">MCP 已启用 · 请求处理中 %1$d</item>
+    </plurals>
+    <plurals name="notification_mcp_processing_archives">
+        <item quantity="other">MCP 已启用 · 归档处理中 %1$d</item>
+    </plurals>
+    <plurals name="notification_mcp_finishing_requests">
+        <item quantity="other">MCP 监听已停用 · 请求收尾中 %1$d</item>
+    </plurals>
+    <plurals name="notification_mcp_finishing_archives">
+        <item quantity="other">MCP 监听已停用 · 归档收尾中 %1$d</item>
+    </plurals>
+</resources>

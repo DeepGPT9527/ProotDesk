@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_title">设置</string>
+    <string name="settings_back">返回</string>
+    <string name="settings_version">ProotDesk %1$s</string>
+    <string name="settings_version_abi">ProotDesk %1$s · arm64-v8a</string>
+    <string name="settings_connections">连接</string>
+    <string name="settings_mcp">MCP 本机服务</string>
+    <string name="settings_mcp_paused">服务已启用 · 暂停接收请求</string>
+    <string name="settings_mcp_running">服务已启用</string>
+    <string name="settings_mcp_cleaning">服务已停用 · 正在清理</string>
+    <string name="settings_mcp_stopped">服务已停用</string>
+    <string name="settings_mcp_lan">%1$s · LAN 0.0.0.0:%2$s</string>
+    <string name="settings_mcp_local">%1$s · 本机 127.0.0.1:%2$s</string>
+    <string name="settings_mcp_auto_start">%1$s · 打开 App 时尝试启动</string>
+
+    <string name="settings_images">镜像</string>
+    <string name="settings_download">镜像下载</string>
+    <string name="settings_download_summary">%1$s · %2$s</string>
+    <string name="settings_no_mirrors">未配置加速源</string>
+    <plurals name="settings_mirror_count">
+        <item quantity="other">%1$d 个加速源</item>
+    </plurals>
+    <string name="settings_data">数据</string>
+    <string name="settings_mapping">映射来源</string>
+    <string name="settings_mapping_summary">应用私有、可供多个容器共享的目录与文件</string>
+    <string name="settings_volumes">数据卷</string>
+    <string name="settings_no_volumes">暂无数据卷</string>
+    <plurals name="settings_volume_count">
+        <item quantity="other">%1$d 个数据卷</item>
+    </plurals>
+
+    <string name="settings_about_section">关于</string>
+    <string name="settings_about">运行边界与说明</string>
+    <string name="settings_runtime">运行模式</string>
+    <string name="settings_runtime_summary">免 Root · ARM64 · 应用私有存储</string>
+    <string name="settings_network">网络</string>
+    <string name="settings_network_note">共享手机网络。没有 bridge、NAT 或 -p 映射，服务需自行设置监听地址和端口。</string>
+    <string name="settings_isolation">隔离边界</string>
+    <string name="settings_isolation_note">proot 不是安全沙箱。请勿运行不可信镜像。这里不提供权限隔离或 CPU/内存限制。</string>
+    <string name="settings_persistence">持久化</string>
+    <string name="settings_persistence_note">工作目录和持久化来源分开。旧 /data 继续保留，可映射目录与文件。删除容器默认保留卷及映射根来源。卸载应用会清除全部数据。</string>
+    <string name="settings_terminal">原生终端</string>
+    <string name="settings_terminal_note">原生终端支持真实 PTY 长会话，仅处理有限的控制序列，文本样式会被扁平化为纯文本。当前初始大小为 24×80（行×列），不保证全屏 TUI 正常显示或自动调整窗口大小。输入框以明文显示内容，请勿输入密码。</string>
+    <string name="settings_background">后台运行</string>
+    <string name="settings_background_note">退出终端或网页界面不停止 Engine 任务，Android 或厂商系统仍可能终止进程。未提供开机启动、自动重启、Compose 或通用备份。</string>
+    <string name="settings_disk">磁盘</string>
+    <string name="settings_disk_note">拉取最大解包 8 GiB / 500000 条目。创建容器复制 rootfs，升级数据副本也占空间。镜像归档不等于卷数据备份。</string>
+</resources>

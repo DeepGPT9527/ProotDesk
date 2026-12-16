@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window background before Compose draws its first frame; mirrors ui/Theme.kt. -->
+    <color name="pd_window">#F1F2F4</color>
+    <color name="pd_icon_background">#15181C</color>
+</resources>

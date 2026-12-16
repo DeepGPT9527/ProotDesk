@@ -1,0 +1,8 @@
+<resources>
+    <string name="language_heading">App language</string>
+    <string name="language_system">System</string>
+    <string name="language_hint">The interface follows your selection. MCP requests and tool names stay in English.</string>
+    <string name="language_failed">Could not change the language. Try again.</string>
+    <string name="common_dismiss">Dismiss notice</string>
+    <string name="common_cancel">Cancel</string>
+</resources>

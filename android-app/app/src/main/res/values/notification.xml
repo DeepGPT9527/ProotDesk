@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notification_channel">Container activity</string>
+    <string name="notification_title">ProotDesk is running</string>
+    <string name="notification_stop">Stop containers and MCP</string>
+    <string name="notification_expanded">%1$s\n“%2$s” stops container processes and sessions, closes the MCP listener and finishes pending requests. Engine image pulls, container creation and upgrades continue.</string>
+    <string name="notification_shared_network">Sharing the phone’s network</string>
+    <plurals name="notification_running">
+        <item quantity="one">%1$d running container</item>
+        <item quantity="other">%1$d running containers</item>
+    </plurals>
+    <plurals name="notification_transitioning">
+        <item quantity="one">%1$d container starting or stopping</item>
+        <item quantity="other">%1$d containers starting or stopping</item>
+    </plurals>
+    <plurals name="notification_creates">
+        <item quantity="one">%1$d container creation task</item>
+        <item quantity="other">%1$d container creation tasks</item>
+    </plurals>
+    <plurals name="notification_pulls">
+        <item quantity="one">%1$d image pull</item>
+        <item quantity="other">%1$d image pulls</item>
+    </plurals>
+    <plurals name="notification_upgrades">
+        <item quantity="one">%1$d upgrade</item>
+        <item quantity="other">%1$d upgrades</item>
+    </plurals>
+
+    <string name="notification_mcp_running">MCP running</string>
+    <string name="notification_mcp_running_cleanup">MCP running · Finishing requests</string>
+    <string name="notification_mcp_stopped_cleanup">MCP listener stopped · Cleaning up</string>
+    <string name="notification_mcp_auto_start">MCP stopped · Will try to restart when the app next opens</string>
+    <string name="notification_mcp_stopped">MCP stopped</string>
+    <plurals name="notification_mcp_processing_requests">
+        <item quantity="one">MCP running · Processing %1$d request</item>
+        <item quantity="other">MCP running · Processing %1$d requests</item>
+    </plurals>
+    <plurals name="notification_mcp_processing_archives">
+        <item quantity="one">MCP running · Processing %1$d archive</item>
+        <item quantity="other">MCP running · Processing %1$d archives</item>
+    </plurals>
+    <plurals name="notification_mcp_finishing_requests">
+        <item quantity="one">MCP listener stopped · Finishing %1$d request</item>
+        <item quantity="other">MCP listener stopped · Finishing %1$d requests</item>
+    </plurals>
+    <plurals name="notification_mcp_finishing_archives">
+        <item quantity="one">MCP listener stopped · Finishing %1$d archive</item>
+        <item quantity="other">MCP listener stopped · Finishing %1$d archives</item>
+    </plurals>
+</resources>

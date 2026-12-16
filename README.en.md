@@ -1,0 +1,78 @@
+# ProotDesk
+
+[简体中文](README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+ProotDesk runs Linux userspace on Android without root. Pull `linux/arm64` images, create writable containers with PRoot, and manage them through the terminal, files, logs or an optional local MCP server.
+
+**0.0.1-beta · Android 8.0+ · arm64-v8a · version code 18 · `dev.prootdesk`**
+
+[Pre-release and SHA-256](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.1-beta) · [Test report](docs/VALIDATION-0.0.1-beta.md) · [Report an issue](https://github.com/DeepGPT9527/ProotDesk/issues)
+
+**The release APK is unsigned. Android requires a signature before installation.** Verify the original downloads with `sha256sum -c SHA256SUMS` before signing. For local testing, [build a debug APK](#build-from-source). Back up existing data before changing certificates. Device testing is pending.
+
+> PRoot shares the phone's kernel and network. It offers no security sandbox. Only run trusted images and start with disposable data.
+
+## Screenshots
+
+[![Light top row with containers, image pull, configuration, terminal and files. Dark bottom row with settings, downloads, volumes, the local MCP server and bulk permission review.](docs/screenshots/overview-en.png)](docs/screenshots/overview-en.png)
+
+## Your first container
+
+1. In **Images**, pull `alpine:latest` and wait for completion. You can also import a Docker-save or OCI image archive through Android's document picker.
+2. Create a container from the image. Name it `demo`, set **Cmd · JSON argv** to `["/bin/sleep", "3600"]`, leave mounts empty and save.
+3. Start `demo` in **Containers**. The example keeps the main process alive for about an hour. Open its terminal, use the default `/bin/sh` and send `cat /etc/os-release` to see the distribution details.
+4. Use **Files** to browse `demo` and **Logs** to view the main process's output. Stop the container when finished. Closing the terminal page leaves the container running until its main process exits.
+
+Cmd is an argument array appended to the image's fixed Entrypoint. A blank value inherits the image default. `[]` appends no arguments. Saving changes to a running container requires confirmation to restart. Images without a shell may still run their own executables.
+
+## Features and limits
+
+- **Images.** Pause, resume and retry pulls. Downloads use digest checks and a shared cache. Transfers restart when the server lacks Range support. Removing a task preserves the image and cache. Allow space for extracted images, container copies, archives and upgrades. No automatic cache quota is enforced. [Downloader](docs/DOWNLOADER.md) · [Image archives](docs/IMAGE-ARCHIVES.md)
+- **Network.** Containers share phone ports. Configure each service to listen on an unused port, preferably TCP 1024 or higher. **Open** visits `http://127.0.0.1:PORT` and can remember the selected port. It does not set up NAT, port forwarding or a listener. The IPv4 and IPv6 settings apply only to new image download connections. IPv4 starts enabled and IPv6 disabled. The Android core uses `PROOTDESK_DNS=223.5.5.5`. [Network and proxies](docs/NETWORK.md)
+- **Terminal.** Use an interactive shell for line-oriented work and `exec` in Logs for non-interactive commands. The native terminal starts at 24 rows × 80 columns with `TERM=dumb`. Full-screen apps, styling and automatic resizing are limited. **Input is visible, so never enter passwords.** A PTY acknowledgement confirms receipt of bytes. Check the actual result before retrying after a timeout. [Terminal](docs/TERMINAL.md)
+- **App and background work.** Choose system language, Simplified Chinese or English in Settings. Some screens still include Chinese text. Tap the circled question marks for help. Android may stop foreground services or restrict notifications. The app offers no boot startup, automatic container restart, CPU or memory limits, Docker daemon or API, Dockerfile builds or Docker Compose.
+
+## Backup and upgrades
+
+**An exported image is a flattened snapshot of the image root filesystem.** It omits writable container changes and mounted data. Original registry layers and digests are not preserved. Uninstalling or clearing app data removes private storage.
+
+- **Back up first.** Mount the application's actual data paths using named volumes or app-managed mappings. Workdir does not determine persistence. Applications may use paths other than `/data`. Stop writes, use application-specific database exports and keep a verified copy of important files and configuration outside ProotDesk. [Files](docs/FILES.md)
+- **Updating the APK.** Check the package ID, signing certificate and version code. Locally built debug APKs usually have a different signing key. If Android rejects the update, keep the original installation and verify your backups before making any changes.
+- **Upgrading a container.** Select a registry reference or a local image. Upgrades stop the old instance and copy eligible local mounts. Active shared volumes, overlapping mappings or the entire mapping root `.` can prevent copying. Upgrades from internal build 0.2 may still share data. Rollback does not merge new writes or restore external services. Unmounted changes do not migrate. Retain independent backups and verify the new instance before removing the old one. [Upgrade and rollback](docs/UPGRADES.md)
+
+## Local MCP server
+
+**The listener, automatic startup and all tool permissions start disabled.** Authentication defaults to no password. Keep `http://127.0.0.1:9108/mcp` for clients on the phone. Configure a token and select the required tools before starting the service. LAN mode uses plaintext HTTP. In passwordless mode, reachable clients may invoke granted tools.
+
+Under **Settings → MCP → Tool permissions**, 10 groups contain 54 permissions for 56 tools. Container creation, creation status and cancellation share one permission. Clear search to apply a preset globally or to a single group.
+
+| Global preset | Tools granted |
+| --- | --- |
+| Disable all | None |
+| Allow reads only | 22 read tools, all 34 write tools disabled |
+| Allow all | All 56 tools, including command execution and file writes |
+
+Read tools can expose sensitive information. Permission changes interrupt in-flight requests and initiate cleanup of MCP-created terminals. Committed writes cannot be undone. A manual start leaves the separate start-on-open preference unchanged. A manual stop or revocation clears it. [Client setup and complete tool reference](docs/MCP.md)
+
+## Build from source
+
+Use Linux, JDK 17, Android SDK Platform 34, Build-Tools 34 and the Go 1.26 toolchain. Set `ANDROID_HOME` or configure `sdk.dir` in `android-app/local.properties`. Initial dependency resolution requires network access. The source tree includes pinned ARM64 runtime files. Run `python3 scripts/fetch_runtime.py --check` at the repository root for an offline integrity check. Upstream may remove older PRoot packages. Building does not require downloading them again.
+
+```sh
+cd core-go
+go test ./...
+go vet ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' \
+  -o ../android-app/app/src/main/jniLibs/arm64-v8a/libcore.so .
+cd ../android-app
+./gradlew testDebugUnitTest assembleRelease
+./gradlew assembleDebug
+```
+
+The unsigned release output is `android-app/app/build/outputs/apk/release/app-release-unsigned.apk`. The optional last command creates `android-app/app/build/outputs/apk/debug/app-debug.apk` for local testing. Build the Go core and Android app together. See [Contributing](CONTRIBUTING.md) for verification limits, storage layout and core commands.
+
+## License and acknowledgements
+
+Original ProotDesk code is licensed under the [MIT License](LICENSE). Copyright (c) 2026 ProotDesk contributors. Third-party programs, libraries, fonts and icons retain their individual licenses. See [third-party notices](THIRD_PARTY_NOTICES.md), [runtime sources and checksums](docs/runtime-dependencies.json) and [upstream materials](third_party/).
+
+RurimaGUI inspired the compact interface. The technical approach draws on pocket-docker. Only the public architecture notes in the [Droid-Containers README](https://github.com/nesror/Droid-Containers) were consulted. Its restricted code, icons, branding and store templates were not reused.

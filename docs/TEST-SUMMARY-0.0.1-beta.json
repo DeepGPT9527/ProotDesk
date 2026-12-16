@@ -1,0 +1,30 @@
+{
+  "version": "0.0.1-beta",
+  "versionCode": 18,
+  "localCandidateApkSha256": "b42b4b3843532f407f64eca6b9a39c3b8376281713f72fe49fa1daf370c3708e",
+  "signing": "unsigned",
+  "debuggable": false,
+  "jvm": {
+    "suites": 53,
+    "passed": 1035,
+    "skipped": 0,
+    "failed": 0
+  },
+  "goTopLevel": {
+    "passed": 135,
+    "skipped": 2,
+    "failed": 0
+  },
+  "goIncludingSubtests": {
+    "passed": 187,
+    "skipped": 8,
+    "failed": 0
+  },
+  "legacyTerminalJS": {
+    "passed": 31,
+    "failed": 0
+  },
+  "deviceAcceptance": "pending",
+  "localReleaseLint": "blocked by dependency resolution",
+  "remoteCI": "see GitHub Actions for the tagged commit"
+}

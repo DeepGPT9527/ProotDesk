@@ -1,0 +1,32 @@
+<resources>
+    <string name="nav_settings">Open settings</string>
+    <string name="nav_containers">Containers</string>
+    <string name="nav_images">Images</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_logs">Logs</string>
+    <string name="nav_dismiss_error">Dismiss error</string>
+    <string name="nav_dismiss_upgrade">Dismiss upgrade notice</string>
+    <string name="nav_missing_container">Container removed or changing state. Try again later.</string>
+    <string name="nav_mcp_restore">MCP could not restart. Check the listening port and local logs.</string>
+    <string name="download_required">Keep IPv4 or IPv6 enabled.</string>
+    <string name="download_heading">Download connections · IP versions</string>
+    <string name="download_hint">IPv6 is off by default. This only affects new registry downloads. Existing connections, container networking and listening ports stay unchanged. This setting does not isolate IPv4 or IPv6 traffic.</string>
+    <string name="download_switch_hint">To use IPv6 only, enable IPv6 before disabling IPv4.</string>
+    <string name="download_saving">Saving…</string>
+    <string name="download_save">Save download settings</string>
+    <string name="download_save_failed">Could not save download settings (%1$s). Previous settings remain active.</string>
+    <string name="mirror_heading">Docker Hub mirrors</string>
+    <string name="mirror_label">Mirror hosts, one per line</string>
+    <string name="mirror_hint">Enter up to 8 HTTPS mirror hosts. Downloads try them in order, then Docker Hub. Other registries such as ghcr.io and container networking are unaffected.</string>
+    <string name="pull_heading">After a pull</string>
+    <string name="pull_prompt">Offer to create a container after a successful pull</string>
+    <string name="pull_prompt_failed">Could not save this preference. Try again.</string>
+    <string name="pull_prompt_summary">Opens the image configuration editor. Creating and starting the container require separate actions.</string>
+    <string name="mirror_save">Save mirrors</string>
+    <string name="mirror_invalid">Check the hosts and ports. Enter up to 8 HTTPS hosts without credentials, paths or query parameters.</string>
+    <string name="mirror_failed">Could not save mirrors. Try again.</string>
+    <plurals name="nav_busy">
+        <item quantity="one">Processing %1$d operation…</item>
+        <item quantity="other">Processing %1$d operations…</item>
+    </plurals>
+</resources>

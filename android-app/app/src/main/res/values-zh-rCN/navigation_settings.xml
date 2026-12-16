@@ -1,0 +1,31 @@
+<resources>
+    <string name="nav_settings">打开设置</string>
+    <string name="nav_containers">容器</string>
+    <string name="nav_images">镜像</string>
+    <string name="nav_files">文件</string>
+    <string name="nav_logs">日志</string>
+    <string name="nav_dismiss_error">关闭错误提示</string>
+    <string name="nav_dismiss_upgrade">关闭升级提示</string>
+    <string name="nav_missing_container">容器已删除或正在切换状态，请稍后重试。</string>
+    <string name="nav_mcp_restore">MCP自动恢复失败，请检查监听端口和本机日志；未宣称服务已启动。</string>
+    <string name="download_required">至少启用 IPv4 或 IPv6 中的一种，不能同时关闭</string>
+    <string name="download_heading">下载连接 · IP 地址族</string>
+    <string name="download_hint">IPv6 默认关闭。此设置仅影响新建 registry 下载连接；不改变已有连接，也不影响容器网络、监听端口或提供 IPv4/IPv6 隔离。</string>
+    <string name="download_switch_hint">要仅用 IPv6，请先开启 IPv6，再关闭 IPv4；至少保留一种连接协议。</string>
+    <string name="download_saving">保存中…</string>
+    <string name="download_save">保存下载连接设置</string>
+    <string name="download_save_failed">保存下载连接设置失败（%1$s），原设置仍有效</string>
+    <string name="mirror_heading">Docker Hub 镜像加速源</string>
+    <string name="mirror_label">加速地址 · 每行一个</string>
+    <string name="mirror_hint">每行一个 HTTPS 加速域名，最多 8 个，按顺序尝试后回退 Docker Hub。不会改写 ghcr.io 等仓库，也不是容器网络代理。</string>
+    <string name="pull_heading">拉取完成</string>
+    <string name="pull_prompt">拉取成功后提示创建容器</string>
+    <string name="pull_prompt_failed">保存提示设置失败，请重试</string>
+    <string name="pull_prompt_summary">只打开该镜像的配置编辑器，不会自动创建或启动容器</string>
+    <string name="mirror_save">保存加速源</string>
+    <string name="mirror_invalid">请检查加速源地址和端口。最多 8 个 HTTPS 域名，不能含账户、路径或查询参数。</string>
+    <string name="mirror_failed">加速源保存失败，请重试。</string>
+    <plurals name="nav_busy">
+        <item quantity="other">正在处理 %1$d 项操作…</item>
+    </plurals>
+</resources>

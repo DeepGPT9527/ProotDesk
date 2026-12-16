@@ -1,0 +1,24 @@
+<resources>
+    <string name="licenses_title">Open source licenses</string>
+    <string name="licenses_project">Project</string>
+    <string name="licenses_runtime">Native runtime</string>
+    <string name="licenses_android">Android libraries</string>
+    <string name="licenses_assets">Fonts, icons and legacy terminal</string>
+    <string name="licenses_mit">ProotDesk · MIT</string>
+    <string name="licenses_notices">Third-party notices</string>
+    <string name="licenses_proot">PRoot · COPYING</string>
+    <string name="licenses_talloc">talloc · LGPLv3</string>
+    <string name="licenses_gpl">GNU GPLv3</string>
+    <string name="licenses_shmem">libandroid-shmem · BSD-3-Clause</string>
+    <string name="licenses_go">Go · BSD</string>
+    <string name="licenses_go_modules">Go module notices</string>
+    <string name="licenses_classpath">Android dependencies</string>
+    <string name="licenses_apache">Apache License 2.0</string>
+    <string name="licenses_nano">NanoHTTPD · BSD-3-Clause</string>
+    <string name="licenses_font">JetBrains Mono · OFL 1.1</string>
+    <string name="licenses_icons">Lucide · ISC / MIT</string>
+    <string name="licenses_legacy">Legacy terminal notices</string>
+    <string name="licenses_xterm">xterm.js · MIT</string>
+    <string name="licenses_fit">addon-fit · MIT</string>
+    <string name="licenses_failed">Unable to read the bundled license.</string>
+</resources>

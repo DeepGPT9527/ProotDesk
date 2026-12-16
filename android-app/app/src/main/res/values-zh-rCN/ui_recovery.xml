@@ -1,0 +1,9 @@
+<resources>
+    <string name="ui_target_unavailable">目标已失效。请核对文件或镜像后重试。</string>
+    <string name="ui_discard_title">放弃未保存的修改？</string>
+    <string name="ui_discard_detail">离开后，未保存的修改将丢失。</string>
+    <string name="ui_discard">放弃修改</string>
+    <string name="ui_continue">继续编辑</string>
+    <string name="ui_draft_lost">上次草稿无法恢复，请先核对已保存的内容。</string>
+    <string name="ui_unknown_references">引用未知</string>
+</resources>

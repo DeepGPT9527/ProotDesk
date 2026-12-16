@@ -1,0 +1,9 @@
+<resources>
+    <string name="ui_target_unavailable">The target is unavailable. Check the file or image before trying again.</string>
+    <string name="ui_discard_title">Discard unsaved changes?</string>
+    <string name="ui_discard_detail">Your edits will be lost.</string>
+    <string name="ui_discard">Discard</string>
+    <string name="ui_continue">Keep editing</string>
+    <string name="ui_draft_lost">The previous draft is unavailable. Check the saved content before editing again.</string>
+    <string name="ui_unknown_references">References unknown</string>
+</resources>

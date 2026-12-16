@@ -1,0 +1,8 @@
+<resources>
+    <string name="language_heading">应用语言</string>
+    <string name="language_system">跟随系统</string>
+    <string name="language_hint">界面说明随所选语言显示，MCP 请求和工具名保持英文。</string>
+    <string name="language_failed">语言切换失败，请重试。</string>
+    <string name="common_dismiss">关闭提示</string>
+    <string name="common_cancel">取消</string>
+</resources>

@@ -1,0 +1,16 @@
+Local terminal dependencies (no CDN)
+
+@xterm/xterm 5.5.0
+  Project: https://github.com/xtermjs/xterm.js
+  License: MIT, full text in LICENSE-xterm.txt
+  Distributed files: xterm.js, xterm.css
+  npm package SHA-1: 275fb8f6e14afa6e8a0c05d4ebc94523ff775396
+
+@xterm/addon-fit 0.10.0
+  Project: https://github.com/xtermjs/xterm.js
+  License: MIT, full text in LICENSE-addon-fit.txt
+  Distributed file: addon-fit.js
+  npm package SHA-1: bebf87fadd74e3af30fdcdeef47030e2592c6f55
+
+Packages obtained with npm pack --ignore-scripts from registry.npmmirror.com.
+The original copyright notices and complete permission/disclaimer texts accompany the bundled files.

@@ -1,0 +1,50 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core-go/go.mod
+          cache-dependency-path: core-go/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check bundled runtime and upstream sources
+        run: |
+          python3 scripts/fetch_runtime.py --check
+          python3 scripts/bundle_sources.py --check
+      - name: Test Go and rebuild ARM64 core
+        working-directory: core-go
+        run: |
+          go mod verify
+          go vet -mod=readonly ./...
+          go test -mod=readonly -race -count=1 ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o ../android-app/app/src/main/jniLibs/arm64-v8a/libcore.so .
+      - name: Test terminal assets
+        run: node --test android-app/app/src/test/js/terminal.test.cjs
+      - name: Install Android SDK components
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0'
+          echo "$ANDROID_HOME/build-tools/34.0.0" >> "$GITHUB_PATH"
+      - name: Run Android tests and build unsigned release APK
+        working-directory: android-app
+        run: ./gradlew --no-daemon --console=plain :app:testDebugUnitTest :app:assembleRelease
+      - name: Validate APK and release inputs without packaging
+        run: python3 scripts/package_release.py --unsigned --check --ci

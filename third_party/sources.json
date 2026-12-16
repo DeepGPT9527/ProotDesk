@@ -1,0 +1,44 @@
+[
+  {
+    "name": "proot-v5.1.107.102.zip",
+    "url": "https://codeload.github.com/termux/proot/zip/refs/tags/v5.1.107.102",
+    "sha256": "30d12a6e2cc4147123756ff58edea262d3083bbc238c12d0ab9b39e3d1c40852"
+  },
+  {
+    "name": "talloc-2.5.0.tar.gz",
+    "url": "https://distfiles.macports.org/talloc/talloc-2.5.0.tar.gz",
+    "sha256": "912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007"
+  },
+  {
+    "name": "libandroid-shmem-v0.7.tar.gz",
+    "url": "https://github.com/termux/libandroid-shmem/archive/refs/tags/v0.7.tar.gz",
+    "sha256": "1e5ff8459bc0a8c229dd8a94b27d119987e09ef3414331c2b5ebfff20b98e867"
+  },
+  {
+    "name": "termux-package-build",
+    "revision": "a3683a0e594f1ab92cb7d6a6d1c23f2b0bee2856",
+    "url": "https://codeload.github.com/termux/termux-packages/zip/a3683a0e594f1ab92cb7d6a6d1c23f2b0bee2856",
+    "sha256": "8a344a1e3b3f04614eb2eb2c68c7686447c226f59394c18f17becaa1dd154b95",
+    "frameworkSha256": "210098bbc79952bdb945dc3d46f6a5c8ae2fc1efd85ee0582116d9274f0a1939"
+  },
+  {
+    "name": "jetbrains-mono-2.304/JetBrainsMono-Regular.ttf",
+    "url": "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/fonts/ttf/JetBrainsMono-Regular.ttf",
+    "sha256": "a0bf60ef0f83c5ed4d7a75d45838548b1f6873372dfac88f71804491898d138f"
+  },
+  {
+    "name": "jetbrains-mono-2.304/JetBrainsMono-Medium.ttf",
+    "url": "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/fonts/ttf/JetBrainsMono-Medium.ttf",
+    "sha256": "31c92d01a8a08528b718a43addf0ad3df0af2ca4b7b3290a452f70f358e14d3d"
+  },
+  {
+    "name": "jetbrains-mono-2.304/JetBrainsMono-Bold.ttf",
+    "url": "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/fonts/ttf/JetBrainsMono-Bold.ttf",
+    "sha256": "5590990c82e097397517f275f430af4546e1c45cff408bde4255dad142479dcb"
+  },
+  {
+    "name": "lucide-0.460.0",
+    "url": "https://unpkg.com/lucide-static@0.460.0/icons/",
+    "note": "69 unmodified SVG icons (ISC); compiled to Compose vectors by scripts/gen_icons.py"
+  }
+]

@@ -1,0 +1,9 @@
+<resources>
+    <string name="page_terminal_warning">输入框为明文，请勿输入密码。</string>
+    <string name="page_terminal_title">终端使用说明</string>
+    <string name="page_terminal_help">适合执行 Shell 命令和查看日志。vim、top 等全屏程序可能显示不完整。输入由 PTY 回显，命令结果请查看输出。\n\n上滑查看历史时会暂停跟随，发送命令后恢复。即使使用 read -s，输入框仍会显示明文。</string>
+    <string name="page_shell_title">选择 Shell</string>
+    <string name="page_mirror_format">HTTPS 域名，每行一个，最多 8 个</string>
+    <string name="page_ip_required">至少开启一种协议。</string>
+    <string name="page_ip_help">IPv6 默认关闭。若只用 IPv6，先开启 IPv6 再关闭 IPv4。\n\n设置只影响新建的镜像下载连接。已有连接、容器网络和监听端口保持不变。此选项不提供网络隔离。</string>
+</resources>

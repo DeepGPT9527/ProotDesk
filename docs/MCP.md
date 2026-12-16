@@ -1,4 +1,4 @@
-# ProotDesk MCP · 0.0.1-beta
+# ProotDesk MCP · 0.0.1
 
 [中文入门](../README.md#mcp-本机服务) · [English quick start](../README.en.md#local-mcp-server) · [Terminal](TERMINAL.md)
 

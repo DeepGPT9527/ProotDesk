@@ -205,8 +205,8 @@ def main():
     parser.add_argument('--expected-cert-sha256', help='Require a particular signing certificate digest (hex)')
     parser.add_argument('--check', action='store_true', help='Only verify inputs without writing any release files')
     args = parser.parse_args()
-    if args.actions_build and (args.ci or args.check or not args.unsigned):
-        parser.error('--actions-build requires --unsigned and a packaging run')
+    if args.actions_build and (args.ci or args.check or args.unsigned or not args.expected_cert_sha256 or not args.apk):
+        parser.error('--actions-build requires a signed --apk and --expected-cert-sha256')
     if args.ci and not args.check:
         parser.error('--ci is available only with --check')
     if args.unsigned and args.expected_cert_sha256:
@@ -228,6 +228,9 @@ def main():
     require((summary['version'], summary['versionCode']) == (version, code), 'Stale version in test summary')
     require(summary['jvm'] == dict(suites=len(suites), passed=total, skipped=0, failed=0), 'Stale JVM results')
     if args.actions_build:
+        require(not metadata['debuggable'] and 'v3' in metadata['signing']['verifiedSchemes'],
+                'Expected a non-debuggable APK with v2 and v3 signatures')
+        summary['signing'] = metadata['signing']
         summary['githubActionsApkSha256'] = digest
         summary['githubActionsRun'] = int(os.environ['GITHUB_RUN_ID'])
         (ROOT / f'docs/TEST-SUMMARY-{version}.json').write_text(json.dumps(summary, indent=2) + '\n')
@@ -235,7 +238,8 @@ def main():
             report.write(f'\nGitHub Actions run {summary["githubActionsRun"]} · APK SHA-256 `{digest}`\n')
         metadata.update(githubActionsRun=summary['githubActionsRun'], commit=os.environ['GITHUB_SHA'])
     elif not args.ci:
-        require(summary['localCandidateApkSha256'] == digest, 'Test summary belongs to another APK')
+        digest_field = 'localCandidateApkSha256' if args.unsigned else 'githubActionsApkSha256'
+        require(summary.get(digest_field) == digest, 'Test summary belongs to another APK')
     metadata.update(apkSHA256=digest, coreSHA256=sha((JNI / 'libcore.so').read_bytes()),
                     sourceFileCount=len(files), kotlinSuites=suites, tests=total)
     print(f"Verified {version} ({code}), {len(files)} files, {total} tests, cert {metadata['signing']['certificateSHA256']}")

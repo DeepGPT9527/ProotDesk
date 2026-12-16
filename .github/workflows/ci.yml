@@ -15,7 +15,7 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       prerelease: ${{ steps.release.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -51,30 +51,141 @@ jobs:
         run: ./gradlew --no-daemon --console=plain :app:testDebugUnitTest :app:assembleRelease
       - name: Validate APK and release inputs without packaging
         run: python3 scripts/package_release.py --unsigned --check --ci
-      - name: Prepare versioned assets for a matching tag
+      - name: Validate the release tag and main commit
         id: release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'DeepGPT9527/ProotDesk'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -B scripts/package_release.py --unsigned --actions-build
-          (cd dist && sha256sum -c SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          PYTHONPATH=scripts python3 -B - <<'PY'
+          import os
+          from package_release import build_metadata, release_kind
+          version, _ = build_metadata()
+          prerelease = release_kind(version, os.environ['GITHUB_REF'])
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print(f'version={version}', f'prerelease={prerelease}', sep='\n', file=out)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.release.outputs.version != ''
         with:
-          name: unsigned-release
+          name: checked-apk
+          path: android-app/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.release.outputs.version != ''
+        with:
+          name: build-evidence
+          path: |
+            android-app/app/build/test-results/testDebugUnitTest/TEST-*.xml
+            android-app/app/src/main/jniLibs/arm64-v8a/libcore.so
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: check
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.check.outputs.version != '' && github.repository == 'DeepGPT9527/ProotDesk'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    outputs:
+      fingerprint: ${{ steps.verify.outputs.fingerprint }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: checked-apk
+      - name: Confirm main and prepare Android tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$VERSION"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;34.0.0'
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 app-release-unsigned.apk
+      - name: Sign with the release PKCS12 key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE_B64:?Missing ANDROID_KEYSTORE_BASE64}" "${STORE_PASS:?Missing ANDROID_KEYSTORE_PASSWORD}"
+          : "${KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}" "${KEY_PASS:?Missing ANDROID_KEY_PASSWORD}"
+          keystore=$(mktemp "$RUNNER_TEMP/release.XXXXXXXX.p12")
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$keystore"
+          unset KEYSTORE_B64
+          java -jar "$ANDROID_HOME/build-tools/34.0.0/lib/apksigner.jar" sign \
+            --ks "$keystore" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASS --key-pass env:KEY_PASS \
+            --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+            --out signed.apk app-release-unsigned.apk
+      - name: Verify the release certificate
+        id: verify
+        env:
+          EXPECTED: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          report=$(java -jar "$ANDROID_HOME/build-tools/34.0.0/lib/apksigner.jar" verify --verbose --print-certs signed.apk)
+          fingerprint=$(awk '/^Signer #1 certificate SHA-256 digest:/{print $NF}' <<< "$report")
+          [[ "$fingerprint" =~ ^[0-9a-f]{64}$ ]]
+          if [[ -n "$EXPECTED" ]]; then test "${EXPECTED,,}" = "$fingerprint"; fi
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-apk
+          path: signed.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    needs: [check, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: build-evidence
+          path: android-app/app
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: signed-apk
+      - name: Recheck signature, native libraries, notices and tests
+        env:
+          FINGERPRINT: ${{ needs.sign.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;34.0.0'
+          chmod +x android-app/app/src/main/jniLibs/arm64-v8a/libcore.so
+          python3 -B scripts/package_release.py --actions-build --apk signed.apk --expected-cert-sha256 "$FINGERPRINT"
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-release
           path: dist/*
           if-no-files-found: error
           retention-days: 7
 
   publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.check.outputs.version != ''
-    needs: check
+    needs: [check, sign, package]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: unsigned-release
+          name: signed-release
           path: dist
       - name: Publish verified release assets
         working-directory: dist
@@ -83,13 +194,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.check.outputs.version }}
           PRERELEASE: ${{ needs.check.outputs.prerelease }}
+          FINGERPRINT: ${{ needs.sign.outputs.fingerprint }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF_NAME" = "v$VERSION"
           sha256sum -c SHA256SUMS
           flags=()
-          if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); else test "$PRERELEASE" = false; fi
+          if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); else test "$PRERELEASE" = false; flags+=(--latest); fi
           prefix="ProotDesk-$VERSION"
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" --title "ProotDesk $VERSION" \
-            --notes "ARM64 · 未签名 APK 需自行签名后安装。请先核对 SHA256SUMS 并备份现有数据。Unsigned APK. Verify checksums before signing. [Release notes and device testing](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/docs/RELEASE-$VERSION.md)" \
-            "$prefix-final-arm64-unsigned.apk" "$prefix-final-source.tar.gz" "$prefix-manifest.json" SHA256SUMS
+            --notes "Android 8.0+ · ARM64 · 已签名 APK。旧版如使用其他证书签名，请先备份数据，切勿直接卸载。Signed release. Back up data before switching signing certificates.
+
+          Certificate SHA-256 · $FINGERPRINT
+
+          [发行说明 / Release notes](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/docs/RELEASE-$VERSION.md)" \
+            "$prefix-final-arm64-release.apk" "$prefix-final-source.tar.gz" "$prefix-manifest.json" SHA256SUMS

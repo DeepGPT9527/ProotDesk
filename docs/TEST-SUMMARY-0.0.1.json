@@ -1,0 +1,30 @@
+{
+  "version": "0.0.1",
+  "versionCode": 19,
+  "localCandidateApkSha256": "9d747055d1cd0cb02b313356c37cb8a6220fd433e80a9fc2f1100b75bd9203b2",
+  "signing": "local unsigned build, GitHub release signed with PKCS12",
+  "debuggable": false,
+  "jvm": {
+    "suites": 53,
+    "passed": 1035,
+    "failed": 0,
+    "skipped": 0
+  },
+  "goTopLevel": {
+    "passed": 135,
+    "failed": 0,
+    "skipped": 2
+  },
+  "goIncludingSubtests": {
+    "passed": 187,
+    "failed": 0,
+    "skipped": 8
+  },
+  "legacyTerminalJS": {
+    "passed": 31,
+    "failed": 0
+  },
+  "deviceAcceptance": "pending",
+  "localReleaseLint": "passed",
+  "remoteCI": "See the GitHub Actions run for the release tag"
+}

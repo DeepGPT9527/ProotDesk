@@ -1,4 +1,4 @@
-# ProotDesk 界面设计说明 · 0.0.1-beta
+# ProotDesk 界面设计说明 · 0.0.1
 
 本文记录界面设计目标。具体表现以设备验证结果为准。`android-app/app/src/main/java/dev/prootdesk/ui/` 下的 `Theme.kt` 定义设计变量，`Components.kt` 提供通用组件，`Icons.kt` 保存生成的图标。
 

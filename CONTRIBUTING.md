@@ -10,7 +10,7 @@ Keep changes focused. Include the steps to reproduce a bug, a regression test wh
 
 ## 构建与验证
 
-按[源码构建](README.md#从源码构建)重编 `libcore.so` 和 Android 应用。本次分发使用未签名 release 构建。真机测试需另行签名，并记录签名前后文件的校验值。
+按[源码构建](README.md#从源码构建)重编 `libcore.so` 和 Android 应用。本机 Gradle 构建默认生成未签名 release 包。GitHub 的受控签名任务负责正式分发签名。
 
 在仓库根目录按需运行以下检查。Go 的 `-race` 需要支持的 Linux 主机和 C 工具链。旧终端 JS 测试需要支持 `node --test` 的 Node.js。截图套件需额外依赖，详见[界面设计](docs/DESIGN.md)。
 
@@ -28,9 +28,15 @@ node --test android-app/app/src/test/js/terminal.test.cjs
 
 ## 版本发布 · Releases
 
-提交前同步 `versionName`、递增的 `versionCode`、两份首页、更新日志以及 `docs/` 中同版本的发布、验证、设备验收和测试摘要。只在从已通过检查的 `main` 明确发布时推送版本标签。标签必须是 `v` 加上 Gradle 的完整语义版本号。带预发布标识的标签（如 `v0.0.2-beta`）生成 Pre-release，普通标签（如 `v0.0.2`）生成正式 Release。两种流程当前都分发无签名 APK。请勿移动已发布标签。
+提交前同步 `versionName`、递增的 `versionCode`、两份首页、更新日志以及 `docs/` 中同版本的发布、验证、设备验收和测试摘要。只在从已通过检查的 `main` 明确发布时推送版本标签。标签必须是 `v` 加上 Gradle 的完整语义版本号。带预发布标识的标签（如 `v0.0.2-beta`）生成 Pre-release，普通标签（如 `v0.0.2`）生成正式 Release。两种流程均在独立任务中签名并验签。请勿移动已发布标签。
 
-CI builds an unsigned APK and verifies release inputs. A matching version tag publishes the APK, source archive, manifest and SHA-256 list. A prerelease identifier selects GitHub Pre-release. For a fresh release, update the versioned documents and local test summary first. Use `python3 scripts/package_release.py --unsigned --check --ci` for an independent build whose checksum may differ from the recorded local candidate.
+CI builds an unsigned APK and verifies release inputs. A matching version tag at the main branch tip signs and publishes the APK, source archive, manifest and SHA-256 list. A prerelease identifier selects GitHub Pre-release. For a fresh release, update the versioned documents and local test summary first. Use `python3 scripts/package_release.py --unsigned --check --ci` for an independent build whose checksum may differ from the recorded local candidate.
+
+### 自动签名 / Automated signing
+
+`release` 环境只允许 `v*` 标签。签名任务使用四项环境 Secrets，分别为 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和 `ANDROID_KEY_PASSWORD`。采用 PKCS12，密钥库仅在签名步骤临时解码，禁止把真实密钥和密码写入仓库。可用环境变量 `ANDROID_CERT_SHA256` 固定预期证书指纹（64 位十六进制，无冒号）。推送版本标签前请核实 main、当前工作流和发布权限。
+
+The signing job runs separately from the build and publishing jobs. Restrict release tag creation to trusted maintainers. A signing or verification error stops publication. Release artifacts include the signed APK, corresponding sources, manifest with the public certificate fingerprint, and SHA-256 list.
 
 ## 数据布局
 

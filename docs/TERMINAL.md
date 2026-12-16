@@ -1,4 +1,4 @@
-# Native terminal · 0.0.1-beta
+# Native terminal · 0.0.1
 
 ## Using the terminal
 

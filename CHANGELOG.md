@@ -1,6 +1,15 @@
 # 更新日志 · Changelog
 
-这里记录本地候选和此前的开发版本。各版的构建、安装和真机验证结果应分别核对。
+这里记录正式版、预发布版和早期开发版本。各版的构建、安装和真机验证结果应分别核对。
+
+## 0.0.1 · 版本码 19
+
+- 首个使用项目发布证书的 ARM64 正式版。保留 `v0.0.1-beta` 和该版本的无签名附件。
+- 版本标签与通过检查的主分支匹配后自动签名。发布前核对 APK v2/v3 签名、证书指纹、原生库和许可材料。
+- 更新中英文安装说明，区分文件校验值和发布证书指纹。旧版签名不一致时请先在应用外备份数据。
+- [发行说明](docs/RELEASE-0.0.1.md) · [测试记录](docs/VALIDATION-0.0.1.md) · [真机验收](docs/NATIVE-VALIDATION-0.0.1.md)
+
+First signed release. Back up data before switching from a debug or self-signed beta build. The original beta remains available.
 
 ## 0.0.1-beta · 版本码 18 · 2026-12-16
 

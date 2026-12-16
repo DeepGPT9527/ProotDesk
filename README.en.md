@@ -4,17 +4,15 @@
 
 ProotDesk runs Linux userspace on Android without root. Pull `linux/arm64` images, create writable containers with PRoot, and manage them through the terminal, files, logs or an optional local MCP server.
 
-**0.0.1-beta · Android 8.0+ · arm64-v8a · version code 18 · `dev.prootdesk`**
+**0.0.1 · Android 8.0+ · ARM64 · version code 19 · `dev.prootdesk`**
 
-[Download v0.0.1-beta](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.1-beta) · [Local test report](docs/VALIDATION-0.0.1-beta.md) · [Report an issue](https://github.com/DeepGPT9527/ProotDesk/issues)
+[Download signed APK](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1/ProotDesk-0.0.1-final-arm64-release.apk) · [Release and all assets](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.1) · [Test report](docs/VALIDATION-0.0.1.md) · [Report an issue](https://github.com/DeepGPT9527/ProotDesk/issues)
 
-**The pre-release APK is unsigned. You must sign it before installing it on Android.** You can also [build a debug APK](#build-from-source) for local testing. Back up existing data before changing certificates. Device testing is pending.
+Starting with 0.0.1, GitHub releases use the project signing certificate. Android may reject an in-place upgrade from a self-signed beta or debug build. Back up data outside the app and verify recovery first. Uninstalling removes private app data. Device testing is pending.
 
 ## Verify downloads
 
-GitHub Actions and the local build produced APKs with different hashes. Use [SHA256SUMS for v0.0.1-beta](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1-beta/SHA256SUMS) to verify the GitHub downloads. The hash labeled as a local build in the test report applies only to the local APK.
-
-Put the unsigned APK, the [matching source archive](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1-beta/ProotDesk-0.0.1-beta-final-source.tar.gz), the [build manifest](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1-beta/ProotDesk-0.0.1-beta-manifest.json) and `SHA256SUMS` from the same release in one directory. Run `sha256sum -c SHA256SUMS` before signing. The checksum list excludes GitHub’s automatically generated Source code archives.
+Download the signed APK, matching source archive, manifest and [SHA256SUMS](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1/SHA256SUMS) to one directory. Run `sha256sum -c SHA256SUMS`. This excludes GitHub’s auto-generated source archives. Run `apksigner verify --verbose --print-certs` on the APK and compare its certificate fingerprint with `signing.certificateSHA256` in the manifest. Keep the verified fingerprint for future updates.
 
 > PRoot shares the phone's kernel and network. It offers no security sandbox. Only run trusted images and start with disposable data.
 

@@ -25,6 +25,6 @@
     "failed": 0
   },
   "deviceAcceptance": "pending",
-  "localReleaseLint": "blocked by dependency resolution",
+  "localReleaseLint": "passed (lintVitalRelease, clean checkout ac21c7a, Google Maven mirror)",
   "remoteCI": "see GitHub Actions for the tagged commit"
 }

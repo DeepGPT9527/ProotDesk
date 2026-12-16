@@ -169,6 +169,8 @@ class Engine internal constructor(
                     .onFailure { issues.add(id) }
             } else if (published != null || !Files.notExists(dir(id).toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 issues.add(id)
+            } else if (!hasCreateStage(id)) {
+                issues.add("未找到容器目录，创建任务待核对：" + row.id)
             }
         }
         createRecoveryIssues.value = issues.toList()

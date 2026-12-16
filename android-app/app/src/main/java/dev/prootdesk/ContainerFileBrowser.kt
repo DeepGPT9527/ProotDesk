@@ -254,8 +254,12 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
             Hairline()
             val visible = listing?.takeIf { it.path == directory }
             val entries = visible?.entries.orEmpty()
-            if (!loading && visible != null && entries.isEmpty()) EmptyState(DsIcons.FolderOpen, "空目录", "可以在这里新建文件、目录，或从手机导入一个文件。")
+            val skipped = visible?.skippedNonUtf8 ?: 0
+            if (!loading && visible != null && entries.isEmpty() && skipped == 0) EmptyState(DsIcons.FolderOpen, "空目录", "可以在这里新建文件、目录，或从手机导入一个文件。")
             else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
+                if (skipped > 0) item(key = "skippedNonUtf8") {
+                    Callout(context.getString(R.string.ui_skipped_non_utf8, skipped), Modifier.padding(horizontal = Ds.gutter), tone = Tone.Warn)
+                }
                 item(key = "note") {
                     Hint("容器内逻辑路径；挂载数据可能与其他容器共享。所有操作由 Engine 检查升级来源占用。", Modifier.padding(horizontal = Ds.gutter, vertical = 8.dp))
                 }

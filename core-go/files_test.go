@@ -79,6 +79,42 @@ func fsReadFixture(t *testing.T, f *fsFixture, p, want string, max int64) map[st
 	}
 	return r
 }
+func TestFSListSkipsInvalidUTF8BeforePaginationAndPreservesReplacementRune(t *testing.T) {
+	f := fsTestFixture(t)
+	write := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(f.root, "dir", name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("file-\ufffd")
+	page, err := f.n.list("/dir", 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := page["entries"].([]fsEntry)
+	if len(entries) != 1 || entries[0].Path != "/dir/file-\ufffd" || page["nextOffset"] != 1 || page["skippedNonUtf8"] != 0 {
+		t.Fatalf("unexpected first page: %v", page)
+	}
+	write("file-\xfe")
+	write("file-\xff")
+	for offset, want := range []string{"/dir/file-\ufffd", "/dir/plain"} {
+		page, err = f.n.list("/dir", offset, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var next any
+		if offset == 0 {
+			next = 1
+		}
+		entries = page["entries"].([]fsEntry)
+		if len(entries) != 1 || entries[0].Path != want || page["nextOffset"] != next ||
+			page["total"] != 2 || page["skippedNonUtf8"] != 2 {
+			t.Fatalf("unexpected page at offset %d: %v", offset, page)
+		}
+	}
+}
+
 func TestFSListPageContinuity(t *testing.T) {
 	f := fsTestFixture(t)
 	dir := filepath.Join(f.root, "pages")

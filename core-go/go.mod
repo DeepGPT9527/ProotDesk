@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/google/go-containerregistry v0.20.3
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261115193255-739070949446
-	golang.org/x/sys v0.31.0
+	golang.org/x/sys v0.51.0
 )
 
 require (

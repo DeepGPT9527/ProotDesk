@@ -2,7 +2,9 @@
 
 2026-12-16 · ARM64 · Android 版本码 18 · 未签名 Release · 未开启调试
 
-原始 APK 的 SHA-256 为 `b42b4b3843532f407f64eca6b9a39c3b8376281713f72fe49fa1daf370c3708e`。自行签名会改变该值。源码包和构建清单的校验值见发行附件 `SHA256SUMS`。
+[GitHub 预发布页](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.1-beta)的 APK 由 [Actions 构建](https://github.com/DeepGPT9527/ProotDesk/actions/runs/49775965078)，SHA-256 为 `bef61a31ad67864a756c2c74ca4bdb2e4c83b3b723162b617ea5da411424057c`。下载后请使用同页的 [SHA256SUMS](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1-beta/SHA256SUMS) 校验。
+
+下面记录的是同版本的本地测试结果。本地构建 APK 的 SHA-256 为 `b42b4b3843532f407f64eca6b9a39c3b8376281713f72fe49fa1daf370c3708e`。自行签名会改变该值。源码包和构建清单的校验值见发行附件 `SHA256SUMS`。
 
 | 检查 | 结果 |
 | --- | --- |

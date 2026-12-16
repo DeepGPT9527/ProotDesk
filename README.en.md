@@ -6,13 +6,21 @@ ProotDesk runs Linux userspace on Android without root. Pull `linux/arm64` image
 
 **0.0.1-beta · Android 8.0+ · arm64-v8a · version code 18 · `dev.prootdesk`**
 
-[Pre-release and SHA-256](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.1-beta) · [Test report](docs/VALIDATION-0.0.1-beta.md) · [Report an issue](https://github.com/DeepGPT9527/ProotDesk/issues)
+[Download v0.0.1-beta](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.1-beta) · [Local test report](docs/VALIDATION-0.0.1-beta.md) · [Report an issue](https://github.com/DeepGPT9527/ProotDesk/issues)
 
-**The release APK is unsigned. Android requires a signature before installation.** Verify the original downloads with `sha256sum -c SHA256SUMS` before signing. For local testing, [build a debug APK](#build-from-source). Back up existing data before changing certificates. Device testing is pending.
+**The pre-release APK is unsigned. You must sign it before installing it on Android.** You can also [build a debug APK](#build-from-source) for local testing. Back up existing data before changing certificates. Device testing is pending.
+
+## Verify downloads
+
+GitHub Actions and the local build produced APKs with different hashes. Use [SHA256SUMS for v0.0.1-beta](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1-beta/SHA256SUMS) to verify the GitHub downloads. The hash labeled as a local build in the test report applies only to the local APK.
+
+Put the unsigned APK, the [matching source archive](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1-beta/ProotDesk-0.0.1-beta-final-source.tar.gz), the [build manifest](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1-beta/ProotDesk-0.0.1-beta-manifest.json) and `SHA256SUMS` from the same release in one directory. Run `sha256sum -c SHA256SUMS` before signing. The checksum list excludes GitHub’s automatically generated Source code archives.
 
 > PRoot shares the phone's kernel and network. It offers no security sandbox. Only run trusted images and start with disposable data.
 
 ## Screenshots
+
+These previews show an earlier simulated environment with sample containers, images and tasks. The current interface may differ.
 
 [![Light top row with containers, image pull, configuration, terminal and files. Dark bottom row with settings, downloads, volumes, the local MCP server and bulk permission review.](docs/screenshots/overview-en.png)](docs/screenshots/overview-en.png)
 

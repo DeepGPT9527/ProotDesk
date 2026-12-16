@@ -23,7 +23,9 @@ MIN_TESTS = 1003
 NATIVE = {'libcore.so'} | {name for files in PACKAGES.values() for name, _ in files.values()}
 BASE_FILES = {
     'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'README.en.md', 'CONTRIBUTING.md',
-    'CHANGELOG.md', '.gitignore', '.github/workflows/ci.yml',
+    'CHANGELOG.md', '.gitignore', '.github/workflows/ci.yml', 'SECURITY.md', 'CODE_OF_CONDUCT.md',
+    '.github/dependabot.yml', '.github/ISSUE_TEMPLATE/bug.yml', '.github/ISSUE_TEMPLATE/feature.yml',
+    '.github/pull_request_template.md',
     'docs/screenshots/overview-zh.png', 'docs/screenshots/overview-en.png',
     'android-app/gradlew', 'android-app/gradlew.bat', 'android-app/gradle.properties',
     'android-app/gradle/wrapper/gradle-wrapper.jar', 'android-app/gradle/wrapper/gradle-wrapper.properties',
@@ -46,6 +48,11 @@ def build_metadata():
     require(re.fullmatch(rf'{number}\.{number}\.{number}(?:-{pre}(?:\.{pre})*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?', version),
             f'Expected a semantic version, got {version}')
     return version, int(code)
+
+
+def release_kind(version, ref):
+    require(ref == f'refs/tags/v{version}', 'Tag must match the Gradle versionName')
+    return 'true' if '-' in version.split('+', 1)[0] else 'false'
 
 
 def test_results():
@@ -198,6 +205,8 @@ def main():
     parser.add_argument('--expected-cert-sha256', help='Require a particular signing certificate digest (hex)')
     parser.add_argument('--check', action='store_true', help='Only verify inputs without writing any release files')
     args = parser.parse_args()
+    if args.actions_build and (args.ci or args.check or not args.unsigned):
+        parser.error('--actions-build requires --unsigned and a packaging run')
     if args.ci and not args.check:
         parser.error('--ci is available only with --check')
     if args.unsigned and args.expected_cert_sha256:
@@ -205,6 +214,8 @@ def main():
     if args.apk is None:
         args.apk = APP / 'build/outputs/apk/release/app-release-unsigned.apk' if args.unsigned else DEFAULT_APK
     version, code = build_metadata()
+    if args.actions_build:
+        prerelease = release_kind(version, os.environ['GITHUB_REF'])
     files = source_paths(version)
     check_runtime()
     check_sources()
@@ -216,14 +227,23 @@ def main():
     summary = json.loads((ROOT / f'docs/TEST-SUMMARY-{version}.json').read_text())
     require((summary['version'], summary['versionCode']) == (version, code), 'Stale version in test summary')
     require(summary['jvm'] == dict(suites=len(suites), passed=total, skipped=0, failed=0), 'Stale JVM results')
-    if not args.ci:
-        digest_key = 'githubActionsApkSha256' if args.actions_build else 'localCandidateApkSha256'
-        require(summary[digest_key] == digest, 'Test summary belongs to another APK')
+    if args.actions_build:
+        summary['githubActionsApkSha256'] = digest
+        summary['githubActionsRun'] = int(os.environ['GITHUB_RUN_ID'])
+        (ROOT / f'docs/TEST-SUMMARY-{version}.json').write_text(json.dumps(summary, indent=2) + '\n')
+        with (ROOT / f'docs/VALIDATION-{version}.md').open('a') as report:
+            report.write(f'\nGitHub Actions run {summary["githubActionsRun"]} · APK SHA-256 `{digest}`\n')
+        metadata.update(githubActionsRun=summary['githubActionsRun'], commit=os.environ['GITHUB_SHA'])
+    elif not args.ci:
+        require(summary['localCandidateApkSha256'] == digest, 'Test summary belongs to another APK')
     metadata.update(apkSHA256=digest, coreSHA256=sha((JNI / 'libcore.so').read_bytes()),
                     sourceFileCount=len(files), kotlinSuites=suites, tests=total)
     print(f"Verified {version} ({code}), {len(files)} files, {total} tests, cert {metadata['signing']['certificateSHA256']}")
     if not args.check:
         write_release(args.apk, files, metadata)
+        if args.actions_build:
+            with open(os.environ['GITHUB_OUTPUT'], 'a') as outputs:
+                outputs.write(f'version={version}\nprerelease={prerelease}\n')
 
 
 if __name__ == '__main__':

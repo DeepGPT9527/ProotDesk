@@ -26,6 +26,12 @@ node --test android-app/app/src/test/js/terminal.test.cjs
 - 修改数据逻辑时，覆盖保存失败、进程中断、取消、共享挂载、重叠路径和回退。不要用真实数据库验证破坏性路径。对旧版 0.1.x 数据保留原引用，区分缺少挂载字段与显式空数组。历史 0.2 升级关系可能共享数据。
 - 发布资料应与最终提交和安装包对应。核对[许可证](LICENSE)、[第三方声明](THIRD_PARTY_NOTICES.md)、[原生依赖清单](docs/runtime-dependencies.json)和[上游来源](third_party/sources.json)。将运行时及其对应源码、构建说明和许可材料一起审阅。
 
+## 版本发布 · Releases
+
+提交前同步 `versionName`、递增的 `versionCode`、两份首页、更新日志以及 `docs/` 中同版本的发布、验证、设备验收和测试摘要。只在从已通过检查的 `main` 明确发布时推送版本标签。标签必须是 `v` 加上 Gradle 的完整语义版本号。带预发布标识的标签（如 `v0.0.2-beta`）生成 Pre-release，普通标签（如 `v0.0.2`）生成正式 Release。两种流程当前都分发无签名 APK。请勿移动已发布标签。
+
+CI builds an unsigned APK and verifies release inputs. A matching version tag publishes the APK, source archive, manifest and SHA-256 list. A prerelease identifier selects GitHub Pre-release. For a fresh release, update the versioned documents and local test summary first. Use `python3 scripts/package_release.py --unsigned --check --ci` for an independent build whose checksum may differ from the recorded local candidate.
+
 ## 数据布局
 
 以下为应用私有存储中的主要对象。优先通过 Engine 的操作接口访问。清除应用数据会删除这些对象。

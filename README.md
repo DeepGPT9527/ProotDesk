@@ -6,13 +6,21 @@ ProotDesk 让你在免 Root 的 Android 手机上拉取 `linux/arm64` 镜像，�
 
 **0.0.1-beta · Android 8.0 及以上 · arm64-v8a · 版本码 18 · `dev.prootdesk`**
 
-[预发布下载及 SHA-256](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.1-beta) · [测试报告](docs/VALIDATION-0.0.1-beta.md) · [反馈问题](https://github.com/DeepGPT9527/ProotDesk/issues)
+[下载 v0.0.1-beta 预发布版](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.1-beta) · [本地测试报告](docs/VALIDATION-0.0.1-beta.md) · [反馈问题](https://github.com/DeepGPT9527/ProotDesk/issues)
 
-**本版发布的 APK 未签名，Android 需要先签名才能安装。** 下载所有附件后可用 `sha256sum -c SHA256SUMS` 核对原始文件。也可以[从源码构建](#从源码构建)本地调试包。更换签名证书前请先备份应用数据。真机验收待完成。
+**本版 APK 未签名，需要自行签名后才能安装。** 如需在手机上试用，也可[从源码构建调试包](#从源码构建)。更换签名证书前请备份应用数据。真机验收尚未完成。
+
+## 核对下载文件
+
+GitHub Actions 和本地分别构建了 APK，文件哈希有所不同。请用 [v0.0.1-beta 的 SHA256SUMS](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1-beta/SHA256SUMS) 校验从 GitHub 下载的文件。测试报告中标为本地构建的哈希仅适用于本地 APK。
+
+将同一版本的未签名 APK、[配套源码包](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1-beta/ProotDesk-0.0.1-beta-final-source.tar.gz)、[构建清单](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1-beta/ProotDesk-0.0.1-beta-manifest.json)和 `SHA256SUMS` 放在同一目录，签名前执行 `sha256sum -c SHA256SUMS`。GitHub 自动生成的 Source code 压缩包不在清单中。
 
 > PRoot 容器共享手机内核和网络，无法提供安全沙箱。请只运行可信镜像，先用可丢弃的数据测试。
 
 ## 界面预览
+
+以下预览来自早期模拟场景，容器、镜像和任务均使用示例数据。当前版本的实际界面可能有所不同。
 
 [![上排浅色：容器列表、拉取镜像、编辑配置、终端会话、文件管理。下排深色：应用设置、下载设置、数据卷、MCP 本机服务、批量授权确认。](docs/screenshots/overview-zh.png)](docs/screenshots/overview-zh.png)
 

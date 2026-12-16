@@ -2,6 +2,8 @@
 
 ProotDesk 原创源码采用 [MIT](LICENSE)。第三方组件保留各自的版权、许可和声明。应用内可通过「设置 → 开源许可」离线查看下列许可全文和依赖清单。对应文件位于 `android-app/app/src/main/assets/licenses/` 和 `assets/terminal/`。
 
+MIT applies to original ProotDesk code. Third-party binaries, source archives, libraries, fonts and icons retain their own licenses. The release source archive includes upstream sources, license texts and build recipes.
+
 ## 原生运行时
 
 Android 应用通过独立进程运行核心和 PRoot。Termux 包文件按 Android `jniLibs` 规则重命名，运行时为 libtalloc 复制补名。二进制版本、来源与 SHA-256 见 [runtime-dependencies.json](docs/runtime-dependencies.json)，提取映射见 [fetch_runtime.py](scripts/fetch_runtime.py)。
@@ -11,6 +13,14 @@ Android 应用通过独立进程运行核心和 PRoot。Termux 包文件按 Andr
 - [libandroid-shmem 0.7](https://github.com/termux/libandroid-shmem/tree/v0.7) 采用 BSD-3-Clause，版权归 Sergii Pylypenko 与 Fredrik Fornwall 所有。归档 `LICENSE` 原文见 `LICENSE-libandroid-shmem.txt`。
 
 源码包的 `third_party/` 目录保存这三个上游源码归档、Termux 配方和部分构建资料。[sources.json](third_party/sources.json) 记录下载地址与校验值。完整 Termux 构建框架请查阅[固定修订 a3683a0](https://github.com/termux/termux-packages/tree/a3683a0e594f1ab92cb7d6a6d1c23f2b0bee2856)。随源码提供的 [构建框架](third_party/termux-build-framework.zip) 从该修订的已校验归档抽取，含顶层文件、`scripts/`、`ndk-patches/` 和三份包目录。该修订这三份包目录内无独立补丁。构建框架按 Apache-2.0 授权，各包脚本与其包同许可，详见压缩包内 `LICENSE.md`。重建如需其余依赖包，使用上述完整修订。再分发时请遵守适用的 GPL 和 LGPL 条款。
+
+### 来源复核与重新构建
+
+2026-12-16 核对时，Termux 的 PRoot 5.1.107.102 原始安装包地址返回 HTTP 404。libtalloc 和 libandroid-shmem 的原包及提取文件与清单一致。构建应用时直接使用仓库中的 ARM64 运行库，运行 `python3 scripts/fetch_runtime.py --check` 和 `python3 scripts/bundle_sources.py --check` 可离线核对文件。不要省略 `--check`，下载旧包可能失败。
+
+需要重新构建或替换原生库时，在受支持的 Linux 主机取得上述完整 Termux 修订，在其构建环境按 `./build-package.sh -a aarch64 libandroid-shmem libtalloc proot` 构建。使用随包源码及配方核对上游版本，在独立目录解包产物，按照 `scripts/fetch_runtime.py` 中的 `PACKAGES` 对应关系替换 `android-app/app/src/main/jniLibs/arm64-v8a/` 下的文件。重新构建应用、签名并验证。自建库可能与固定哈希不同，发布新二进制时需同步提供对应的源码、改动、构建步骤及新哈希。以上是重建指引，尚未独立复现历史 Termux 二进制。
+
+The original PRoot package URL returned 404 on 2026-12-16. Offline checks cover the bundled binaries and source snapshots. To rebuild or relink, use the full Termux revision above with the three pinned recipes on a supported Linux host. Map the resulting libraries and loaders using `PACKAGES` in `scripts/fetch_runtime.py`, then rebuild and sign the Android app. Include corresponding sources, build instructions and changes when redistributing. Reproduction of the historical Termux binaries is unverified.
 
 ## Go 与 Android 依赖
 

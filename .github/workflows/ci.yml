@@ -11,6 +11,9 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,33 +51,22 @@ jobs:
         run: ./gradlew --no-daemon --console=plain :app:testDebugUnitTest :app:assembleRelease
       - name: Validate APK and release inputs without packaging
         run: python3 scripts/package_release.py --unsigned --check --ci
-      - name: Prepare matching unsigned release assets
-        if: github.event_name == 'push' && github.ref == 'refs/tags/v0.0.1-beta'
+      - name: Prepare versioned assets for a matching tag
+        id: release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: |
-          python3 - <<'PY'
-          import hashlib, json, os, pathlib
-          apk = pathlib.Path('android-app/app/build/outputs/apk/release/app-release-unsigned.apk')
-          report = pathlib.Path('docs/TEST-SUMMARY-0.0.1-beta.json')
-          validation = pathlib.Path('docs/VALIDATION-0.0.1-beta.md')
-          data = json.loads(report.read_text())
-          digest = hashlib.sha256(apk.read_bytes()).hexdigest()
-          data['githubActionsApkSha256'] = digest
-          data['githubActionsRun'] = int(os.environ['GITHUB_RUN_ID'])
-          report.write_text(json.dumps(data, indent=2) + '\n')
-          validation.write_text(validation.read_text() + '\nGitHub Actions 重新构建的发布附件 SHA-256 为 `' + digest + '`。上文中的本地构建结果单独保留。\n')
-          PY
-          python3 scripts/package_release.py --unsigned --actions-build
+          python3 -B scripts/package_release.py --unsigned --actions-build
           (cd dist && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && github.ref == 'refs/tags/v0.0.1-beta'
+        if: steps.release.outputs.version != ''
         with:
-          name: unsigned-beta
+          name: unsigned-release
           path: dist/*
           if-no-files-found: error
           retention-days: 7
 
-  prerelease:
-    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.0.1-beta'
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.check.outputs.version != ''
     needs: check
     runs-on: ubuntu-24.04
     permissions:
@@ -82,15 +74,22 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: unsigned-beta
+          name: unsigned-release
           path: dist
-      - name: Publish verified beta assets
+      - name: Publish verified release assets
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
         run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$VERSION"
           sha256sum -c SHA256SUMS
-          gh release create v0.0.1-beta --verify-tag --prerelease --title 'ProotDesk 0.0.1-beta' \
-            --notes 'Android 8.0+ · ARM64 · 版本码 18。APK 未签名，需自行签名后安装。请先核对 SHA256SUMS，备份现有数据。真机验收待完成。Unsigned APK. Sign before installing. Device testing is pending. The matching source archive includes third-party sources and build recipes.' \
-            ProotDesk-0.0.1-beta-final-arm64-unsigned.apk ProotDesk-0.0.1-beta-final-source.tar.gz ProotDesk-0.0.1-beta-manifest.json SHA256SUMS
+          flags=()
+          if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); else test "$PRERELEASE" = false; fi
+          prefix="ProotDesk-$VERSION"
+          gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" --title "ProotDesk $VERSION" \
+            --notes "ARM64 · 未签名 APK 需自行签名后安装。请先核对 SHA256SUMS 并备份现有数据。Unsigned APK. Verify checksums before signing. [Release notes and device testing](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/docs/RELEASE-$VERSION.md)" \
+            "$prefix-final-arm64-unsigned.apk" "$prefix-final-source.tar.gz" "$prefix-manifest.json" SHA256SUMS

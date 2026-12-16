@@ -26,5 +26,7 @@
   },
   "deviceAcceptance": "pending",
   "localReleaseLint": "passed (lintVitalRelease, clean checkout ac21c7a, Google Maven mirror)",
-  "remoteCI": "see GitHub Actions for the tagged commit"
+  "remoteCI": "passed for v0.0.1-beta",
+  "githubActionsApkSha256": "bef61a31ad67864a756c2c74ca4bdb2e4c83b3b723162b617ea5da411424057c",
+  "githubActionsRun": 49775965078
 }

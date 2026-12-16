@@ -1,0 +1,31 @@
+name: 故障反馈 / Bug report
+description: 报告可复现的异常行为 / Report unexpected behavior
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先搜索现有 Issue。安全问题请用 [私密报告 / Private reporting](https://github.com/DeepGPT9527/ProotDesk/security/advisories/new)。请勿粘贴密钥、个人信息或未脱敏日志。Remove private data before posting.
+  - type: input
+    id: environment
+    attributes:
+      label: 应用版本、Android 版本、设备架构 / App version, Android version and ABI
+      placeholder: 0.0.1-beta, Android 14, arm64-v8a
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 如相关，请注明镜像、挂载方式和安装来源。Include the image, mount type and install source if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 预期和实际结果 / Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 脱敏后的日志或截图 / Redacted logs or screenshots

@@ -284,6 +284,54 @@ class EngineLifecycleTest {
         assertFalse(File(home, "containers/never-started").exists())
     }
 
+    @Test fun reviewedTaskWithoutResidueStaysArchivedAfterRestart() = runBlocking {
+        CreateTaskStore(home).enqueue("review", "absent", "fixture")
+        restartForRecovery()
+        engine.archiveReviewedTask(engine.pendingReviews.value.single())
+        assertTrue(engine.pendingReviews.value.isEmpty())
+        restartForRecovery()
+        assertEquals("ARCHIVED", engine.containerCreateTask("review")!!.state)
+        assertTrue(engine.pendingReviews.value.isEmpty())
+        assertTrue(engine.createRecoveryIssues.value.isEmpty())
+    }
+
+    @Test fun reviewRechecksNewResidueAndPreservesIncompleteStage() = runBlocking {
+        engine.pull("fixture:arm64")
+        val store = CreateTaskStore(home)
+        store.enqueue("review", "partial", engine.images.value.single().id)
+        store.update("review", "RUNNING", "mount-initialization", "pending")
+        restartForRecovery()
+        val row = engine.pendingReviews.value.single()
+        val stage = File(home, "containers/.creating-partial")
+        makeImage(stage, "fixture:arm64")
+        assertTrue(runCatching { engine.archiveReviewedTask(row) }.isFailure)
+        assertTrue(runCatching { engine.restoreInterruptedTask(row) }.isFailure)
+        assertEquals("fixture", File(stage, "rootfs/app").readText())
+        assertFalse(File(home, "containers/partial").exists())
+        assertEquals("INTERRUPTED", engine.containerCreateTask("review")!!.state)
+    }
+
+    @Test fun reviewedCompleteStageRestoresOnceWithoutCloning() = runBlocking {
+        val id = container()
+        val published = File(home, "containers/$id")
+        val stage = File(home, "containers/.creating-$id")
+        val store = CreateTaskStore(home)
+        store.enqueue("review", id, engine.images.value.single().id)
+        store.update("review", "RUNNING", "mount-initialization", "pending")
+        check(published.renameTo(stage))
+        val launches = builders.size
+        restartForRecovery()
+        val row = engine.pendingReviews.value.single()
+        engine.restoreInterruptedTask(row)
+        assertFalse(stage.exists())
+        assertEquals("fixture", File(published, "rootfs/app").readText())
+        assertTrue(engine.pendingReviews.value.isEmpty())
+        restartForRecovery()
+        assertEquals(id, engine.containers.value.single().id)
+        assertEquals("SUCCEEDED", engine.containerCreateTask("review")!!.state)
+        assertEquals(launches, builders.size)
+    }
+
     @Test fun legacyMissingMetadataPreservesUnknownReferencesUntilRecheck() = runBlocking {
         val id = container()
         val dir = File(home, "containers/$id")

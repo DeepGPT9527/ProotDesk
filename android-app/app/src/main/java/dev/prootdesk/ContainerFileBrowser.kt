@@ -132,7 +132,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
     var recursiveDelete by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<ContainerFileEntry?>(null) }
     var renameTarget by remember { mutableStateOf("") }
-    fun invalid(e: IllegalArgumentException) { error = e.message ?: "路径无效" }
+    fun invalid(e: IllegalArgumentException) { error = context.getString(fileErrorHint(e)) }
     fun navigate(path: String) {
         try {
             val next = ContainerFileUiInput.path(path)
@@ -149,7 +149,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
             catch (e: Exception) {
                 if (e is CancellationException) throw e
                 withContext(Dispatchers.IO) { engine.clientEvent("容器文件操作失败：${e.javaClass.simpleName}", true) }
-                val message = "文件操作失败（${e.javaClass.simpleName}）。请检查类型、路径、并发修改或升级占用保护；不会自动重启容器。"
+                val message = context.getString(fileErrorHint(e))
                 error = message; onError(message)
             } finally { working = false }
         }
@@ -160,7 +160,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
             listing = withContext(Dispatchers.IO) { engine.listContainerFiles(container.id, directory, 0, 100) }
             onDirectoryOpened(directory)
         }
-        catch (e: Exception) { if (e is CancellationException) throw e; error = "读取目录失败（${e.javaClass.simpleName}）"; listing = null }
+        catch (e: Exception) { if (e is CancellationException) throw e; error = context.getString(fileErrorHint(e)); listing = null }
         finally { loading = false }
     }
     LaunchedEffect(engine, selectedFile, readRevision) {
@@ -171,7 +171,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
         try {
             val result = withContext(Dispatchers.IO) { engine.readContainerFile(container.id, path, 262144) }
             readResult = result; fileText = result.text.orEmpty(); wasEditing = true
-        } catch (e: Exception) { if (e is CancellationException) throw e; error = "读取文件失败（${e.javaClass.simpleName}）" }
+        } catch (e: Exception) { if (e is CancellationException) throw e; error = context.getString(fileErrorHint(e)) }
         finally { readLoading = false }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -289,7 +289,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
                                     DsMenuItem("导出", {
                                         rowMenu = null; exportPath = entry.path
                                         try { exporter.launch(entry.name) }
-                                        catch (e: Exception) { exportPath = null; if (e is CancellationException) throw e; error = "无法打开导出位置选择器" }
+                                        catch (e: Exception) { exportPath = null; if (e is CancellationException) throw e; error = context.getString(R.string.files_picker) }
                                     }, icon = DsIcons.Upload, enabled = !working)
                                 }
                                 if (entry.path != "/") {
@@ -311,7 +311,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
                                 val more = withContext(Dispatchers.IO) { engine.listContainerFiles(container.id, requestedDirectory, offset, 100) }
                                 if (directory == requestedDirectory && revision == requestedRevision && listing === snapshot)
                                     listing = more.copy(entries = (snapshot.entries + more.entries).distinctBy { it.path })
-                            } catch (e: Exception) { if (e is CancellationException) throw e; error = "加载目录下一页失败（${e.javaClass.simpleName}）" }
+                            } catch (e: Exception) { if (e is CancellationException) throw e; error = context.getString(fileErrorHint(e)) }
                             finally { loadingMore = false }
                         }
                     }, Modifier.fillMaxWidth().padding(horizontal = Ds.gutter, vertical = 8.dp), kind = ButtonKind.Ghost, enabled = !loading && !loadingMore)
@@ -343,7 +343,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
                 pendingImport = BrowserImport(ContainerFileUiInput.path(newPath, directory), overwriteImport)
                 importing = false
                 importer.launch(arrayOf("*/*"))
-            } catch (e: Exception) { pendingImport = null; importing = false; if (e is CancellationException) throw e; error = if (e is IllegalArgumentException) e.message else "无法打开系统文件选择器" }
+            } catch (e: Exception) { pendingImport = null; importing = false; if (e is CancellationException) throw e; error = if (e is IllegalArgumentException) context.getString(fileErrorHint(e)) else context.getString(R.string.files_picker) }
         }, icon = DsIcons.Import, enabled = !working && newPath.isNotBlank())
     }) {
         DsField(newPath, { newPath = it }, label = "目标名称或逻辑路径 · 相对当前目录", enabled = !working, mono = true)

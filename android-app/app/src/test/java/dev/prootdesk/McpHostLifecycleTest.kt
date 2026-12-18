@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo
 import java.io.File
 import java.io.IOException
 import java.net.ServerSocket
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -64,10 +65,48 @@ class McpHostLifecycleTest {
             assertFalse(current.running.value)
         }
     }
+    @Test fun settingsHomeHandlesUnreadableMcpConfigurationWithoutReplacingIt() {
+        accessFile.writeText("{")
+        assertNull(settingsMcpHost { host() })
+        assertEquals("{", accessFile.readText())
+    }
+    @Test(timeout = 15000) fun idlePermissionChangesPersistWithoutForegroundRequests() = runBlocking {
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val current = McpHost(context, engine) { requests.incrementAndGet() }.also { hosts.add(it) }
+        val rows = permissionRows(current.tools)
+        for (mode in listOf(McpPermission.READ_WRITE, McpPermission.READ_ONLY, McpPermission.OFF, McpPermission.OFF)) {
+            val plan = McpPermissionPlan(current.access.currentSettings(), "all", rows, mode)
+            assertEquals(plan.changes.isNotEmpty(), current.access.applyPermissions(plan.expected, plan.changes))
+            kotlinx.coroutines.withTimeout(3000) { current.cleaningUp.first { !it } }
+            val saved = McpAccessStore(accessFile).currentSettings()
+            assertEquals(plan.after, current.tools.count { saved.permits(it.feature, it.operation) })
+            assertFalse(current.needsForeground())
+        }
+        current.access.setPermission(McpFeature.IMAGES_LIST, McpPermission.READ_ONLY)
+        current.shutdown()
+        assertEquals(0, requests.get())
+    }
+    @Test(timeout = 15000) fun activePermissionCleanupKeepsForegroundUntilManualStop() = runBlocking {
+        val requests = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+        lateinit var current: McpHost
+        current = McpHost(context, engine) { requests.add(current.needsForeground()) }.also { hosts.add(it) }
+        current.start()
+        val plan = McpPermissionPlan(current.access.currentSettings(), "all", permissionRows(current.tools), McpPermission.READ_ONLY)
+        assertTrue(current.access.applyPermissions(plan.expected, plan.changes))
+        kotlinx.coroutines.withTimeout(3000) { current.cleaningUp.first { !it } }
+        assertTrue(current.running.value)
+        assertTrue(requests.isNotEmpty() && requests.all { it })
+        current.stop()
+        kotlinx.coroutines.withTimeout(3000) {
+            while (requests.last()) kotlinx.coroutines.delay(10)
+        }
+        assertFalse(current.running.value)
+        assertFalse(current.needsForeground())
+    }
     @Test(timeout = 15000) fun nextCleanupCanStartDuringPriorForegroundCallback() = runBlocking {
         val entered = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
-        val blockOnce = java.util.concurrent.atomic.AtomicBoolean(true)
+        val blockOnce = java.util.concurrent.atomic.AtomicBoolean(false)
         lateinit var current: McpHost
         current = McpHost(context, engine) {
             if (!current.cleaningUp.value && blockOnce.compareAndSet(true, false)) {
@@ -76,6 +115,8 @@ class McpHostLifecycleTest {
             }
         }.also { hosts.add(it) }
         try {
+            current.start()
+            blockOnce.set(true)
             current.access.setPermission(McpFeature.IMAGES_LIST, McpPermission.READ_ONLY)
             assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
             current.access.setPermission(McpFeature.IMAGES_LIST, McpPermission.OFF)

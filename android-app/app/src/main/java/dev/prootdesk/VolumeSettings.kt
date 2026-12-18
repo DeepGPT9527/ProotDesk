@@ -47,7 +47,7 @@ fun VolumeSettings(engine: Engine, onError: (String) -> Unit) {
     Callout("卷独立于容器：删除容器默认保留数据卷。仅无配置引用的卷可删除；删除卷会永久清除其数据。")
     val pending by engine.createRecoveryIssues.collectAsStateWithLifecycle()
     if (pending.isNotEmpty() || auditFailed) {
-        if (pending.isNotEmpty()) Callout("待核对的容器目录已保留。请先备份并核对原配置，勿直接删除共享卷。\n" +
+        if (pending.isNotEmpty()) Callout("以下容器目录或创建任务需要核对。请先备份并核对原配置，勿直接删除共享卷。\n" +
             pending.take(10).joinToString("\n") + if (pending.size > 10) "\n共 ${pending.size} 项" else "")
         dev.prootdesk.ui.DsButton("重新核对容器和卷引用", { scope.launch { engine.recheckCreates() } })
     }

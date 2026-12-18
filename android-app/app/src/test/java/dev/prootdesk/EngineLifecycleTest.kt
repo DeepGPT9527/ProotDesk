@@ -275,6 +275,15 @@ class EngineLifecycleTest {
         }
     }
 
+    @Test fun interruptedQueueEntryWithoutDirectoryRemainsVisibleAfterRecheck() = runBlocking {
+        CreateTaskStore(home).enqueue("queued-task", "never-started", "fixture")
+        restartForRecovery()
+        engine.recheckCreates()
+        assertTrue(engine.createRecoveryIssues.value.single().contains("queued-task"))
+        assertEquals("INTERRUPTED", engine.containerCreateTask("queued-task")!!.state)
+        assertFalse(File(home, "containers/never-started").exists())
+    }
+
     @Test fun legacyMissingMetadataPreservesUnknownReferencesUntilRecheck() = runBlocking {
         val id = container()
         val dir = File(home, "containers/$id")

@@ -169,6 +169,8 @@ class Engine internal constructor(
                     .onFailure { issues.add(id) }
             } else if (published != null || !Files.notExists(dir(id).toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 issues.add(id)
+            } else if (!hasCreateStage(id)) {
+                issues.add("未找到容器目录，创建任务待核对：" + row.id)
             }
         }
         createRecoveryIssues.value = issues.toList()
@@ -1976,8 +1978,10 @@ class Engine internal constructor(
             val value = fsOperation(namespace, manifest, "list", listOf(guest, offset.toString(), limit.toString()))
             require(value.getString("path") == guest)
             val entries = value.getJSONArray("entries"); require(entries.length() <= limit)
+            val seenPaths = HashSet<String>()
             val result = (0 until entries.length()).map { index ->
                 val e = entries.getJSONObject(index); val entryPath = ContainerNamespace.guestPath(e.getString("path"))
+                require(seenPaths.add(entryPath)) { "文件列表包含重复路径" }
                 require(entryPath.substringBeforeLast('/', "").ifEmpty { "/" } == guest && e.getString("name") == entryPath.substringAfterLast('/')) { "文件列表返回路径不属于请求目录" }
                 val kind = e.getString("kind"); require(kind in listOf("file", "directory", "symlink"))
                 val size = e.getLong("size"); require(size >= 0)
@@ -1986,7 +1990,9 @@ class Engine internal constructor(
             }
             val total = value.getInt("total"); require(total >= 0)
             val next = if (value.isNull("nextOffset")) null else value.getInt("nextOffset").also { require(it > offset && it <= total) }
-            ContainerFileListing(guest, result, total, next)
+            val skipped = value.optInt("skippedNonUtf8", 0)
+            require(skipped >= 0)
+            ContainerFileListing(guest, result, total, next, skipped)
         }
     }
     private suspend fun readFileTemp(namespace: ContainerNamespace, manifest: File, guest: String, output: File, maxBytes: Long): JSONObject {

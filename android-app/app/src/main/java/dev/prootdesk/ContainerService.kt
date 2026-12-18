@@ -38,7 +38,7 @@ class ContainerService : Service() {
     companion object {
         fun sync(context: android.content.Context) {
             val intent = Intent(context, ContainerService::class.java)
-            if (Engine.get(context).activityCount() > 0 || McpHost.isRunning()) {
+            if (Engine.get(context).activityCount() > 0 || McpHost.requiresForegroundService()) {
                 context.startForegroundService(intent)
             } else {
                 context.stopService(intent)

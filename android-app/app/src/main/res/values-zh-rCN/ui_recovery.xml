@@ -6,4 +6,5 @@
     <string name="ui_continue">继续编辑</string>
     <string name="ui_draft_lost">上次草稿无法恢复，请先核对已保存的内容。</string>
     <string name="ui_unknown_references">引用未知</string>
+    <string name="ui_skipped_non_utf8">当前目录有 %1$d 个条目的名称不是有效的 UTF-8，已隐藏。</string>
 </resources>

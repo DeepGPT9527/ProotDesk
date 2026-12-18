@@ -24,6 +24,11 @@ class McpHost internal constructor(context: Context, private val engine: Engine,
     val cleaningUp: StateFlow<Boolean> get() = mutableCleanup
     private var cleanupJob: Job? = null
     @Volatile private var cleanupFinished = true
+    // A policy change can run cleanup even if this host has never started a listener.
+    // Only retain an existing foreground request while that cleanup is in progress.
+    @Volatile private var foregroundRequested = false
+    private fun hasLiveWork() = mutableRunning.value || dispatcher.activeCalls > 0 || registry.activeTransfers > 0
+    internal fun needsForeground() = foregroundRequested || hasLiveWork()
     init {
         dispatcher.pauseAdmission()
         access.onChanged { listenerChanged -> if (listenerChanged) stopListener() else cleanupResources() }
@@ -35,6 +40,8 @@ class McpHost internal constructor(context: Context, private val engine: Engine,
                 mutableCleanup.value = false
                 if (mutableRunning.value) dispatcher.resumeAdmission()
             }
+            if (!needsForeground()) return
+            if (!mutableCleanup.value && !hasLiveWork()) foregroundRequested = false
         }
         runCatching { syncForeground() }.onFailure { engine.clientEvent("MCP foreground service sync failed", true) }
     }
@@ -48,6 +55,7 @@ class McpHost internal constructor(context: Context, private val engine: Engine,
             next.startLocal(); server = next; mutableRunning.value = true
             // Strict first foreground-service transition: a failed start must not leave a listener exposed.
             syncForeground()
+            foregroundRequested = true
             access.setServiceEnabled(true)
             dispatcher.resumeAdmission()
             engine.clientEvent("MCP local listener started")
@@ -101,7 +109,7 @@ class McpHost internal constructor(context: Context, private val engine: Engine,
     }
     companion object {
         @Volatile private var instance: McpHost? = null
-        /** FGS predicate includes real listener, cleanup, in-flight API calls and async archive jobs. Does not instantiate. */
+        internal fun requiresForegroundService(): Boolean = instance?.needsForeground() == true
         /** Read-only foreground-notification status; does not instantiate the host or conflate saved preference with a live listener. */
         internal fun notificationStatus(): McpNotificationStatus = instance?.let { host ->
             ContainerServiceNotification.mcpStatus(host.running.value, host.cleaningUp.value,

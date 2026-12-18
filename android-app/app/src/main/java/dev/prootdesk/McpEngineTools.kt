@@ -180,11 +180,11 @@ class McpEngineTools(private val engine: Engine, private val transfers: McpTrans
         write("terminal_resize", McpFeature.TERMINAL_RESIZE, "Change terminal dimensions", sid + mapOf("rows" to mcpInt(1, 500), "cols" to mcpInt(1, 500)), listOf("sessionId", "rows", "cols")) { engine.resizeTerminal(it.getString("sessionId"), it.getInt("rows"), it.getInt("cols")) },
         write("terminal_close", McpFeature.TERMINAL_CLOSE, "Close terminal session and IO", sid, listOf("sessionId"), true) { engine.closeTerminal(it.getString("sessionId")); opened.remove(it.getString("sessionId")); Unit },
         write("terminal_exec", McpFeature.TERMINAL_EXEC, "Execute arbitrary PRoot container argv, bounded output/time. Shares phone network; no independent network namespace or Docker -p forwarding. Configure the application listener on an unused phone port. Root is simulated, not Android elevation; Docker privileged/seccomp/cgroup features are not provided. WRITE is not a security sandbox", id + ("command" to mcpArray(mcpString(), 128)), listOf("id", "command")) { mcpJson("text" to engine.exec(it.getString("id"), it.strings("command")!!)) },
-        read("files_list", McpFeature.FILES_LIST, "List a container directory in pages of 1..$FILE_LIST_MAX_LIMIT entries (default $FILE_LIST_DEFAULT_LIMIT). Pass nextOffset as offset until null. Backend protects mounts/symlinks/host paths.",
+        read("files_list", McpFeature.FILES_LIST, "List a container directory in pages of 1..$FILE_LIST_MAX_LIMIT entries (default $FILE_LIST_DEFAULT_LIMIT). Pass nextOffset as offset until null. skippedNonUtf8 counts omitted names across the directory, excluded from total. Backend protects mounts/symlinks/host paths.",
             path + mapOf("offset" to mcpInt().put("default", 0),
                 "limit" to mcpInt(1, FILE_LIST_MAX_LIMIT.toLong()).put("default", FILE_LIST_DEFAULT_LIMIT)), listOf("id")) {
             engine.listContainerFiles(it.getString("id"), it.optString("path", "/"), it.optInt("offset", 0), it.optInt("limit", FILE_LIST_DEFAULT_LIMIT)).let { listing -> mcpJson(
-                "path" to listing.path, "total" to listing.total, "nextOffset" to listing.nextOffset,
+                "path" to listing.path, "total" to listing.total, "skippedNonUtf8" to listing.skippedNonUtf8, "nextOffset" to listing.nextOffset,
                 "entries" to listing.entries.map { e -> mcpJson("name" to e.name, "path" to e.path, "kind" to e.kind, "size" to e.size,
                     "mode" to e.mode, "modifiedMs" to e.modifiedMs, "mounted" to e.mounted) }) }
         },

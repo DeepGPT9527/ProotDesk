@@ -58,7 +58,7 @@ fun VolumeSettings(engine: Engine, onError: (String) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 IconTile(DsIcons.Database)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(if (volume.system) "系统卷 · ${volume.name}" else volume.name, color = colors.text, style = Ds.mono.copy(fontSize = Ds.monoTitle.fontSize), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(volume.name, color = colors.text, style = Ds.mono.copy(fontSize = Ds.monoTitle.fontSize), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(if (auditFailed || volume.references < 0) "${volume.id.take(8)} · 引用未知" else "${volume.id.take(8)} · ${volume.references} 配置引用" + if (volume.references == 0) "" else " · 仍被引用，不可删除", color = colors.textMuted, style = Ds.monoSmall)
                 }
                 if (!auditFailed && volume.references == 0) DsIconButton(DsIcons.Trash2, "删除未引用卷 ${volume.name}", { confirmId = volume.id }, enabled = !deleting, tint = colors.danger)
@@ -69,7 +69,7 @@ fun VolumeSettings(engine: Engine, onError: (String) -> Unit) {
     Callout("引用数包含当前配置和上一份配置（prev），不是运行中的容器数。上一份配置仍引用的卷也不能删。\n移除挂载不会自动删卷；卸载应用会清除所有数据。新空卷覆盖目录时会隐藏原内容，请优先复用已有挂载。")
     confirmId?.takeUnless { auditFailed }?.let { id ->
         val current = volumes.find { it.id == id }
-        ConfirmDialog(title = if (current?.system == true) "永久删除完整系统卷？" else "永久删除数据卷？", subtitle = "${current?.name ?: "数据卷已不存在"} · ${id.take(8)} · ${current?.references ?: 0} 配置引用",
+        ConfirmDialog(title = "永久删除数据卷？", subtitle = "${current?.name ?: "数据卷已不存在"} · ${id.take(8)} · ${current?.references ?: 0} 配置引用",
             text = if (current != null && current.references == 0) "这会永久清除卷内所有文件，无法撤销。只有当前及上一份配置都未引用时才允许删除。"
             else "卷不存在或仍被当前/上一份配置引用，不能删除。",
             confirmLabel = if (deleting) "删除中…" else "永久删除", danger = true, busy = deleting,

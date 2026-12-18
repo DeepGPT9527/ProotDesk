@@ -154,9 +154,6 @@ internal object EditorInput {
         return MountRules.target(if (text.startsWith('/')) text else "/$text")
     }
 
-    fun selectableVolumes(volumes: List<VolumeRecord>, system: Boolean) =
-        volumes.filter { it.system == system && (!system || it.references == 0) }
-
     fun sameSource(request: MountRequest, old: VolumeMount): Boolean {
         if (request.sourceId != old.sourceId || request.sourceKind != old.sourceKind || request.kind != old.kind) return false
         if (request.sourceKind != MountSource.WORKSPACE) return request.sourcePath == old.sourcePath
@@ -168,10 +165,7 @@ internal object EditorInput {
 
     fun mounts(requests: List<MountRequest>, original: List<VolumeMount>): List<MountRequest> {
         val normalized = requests.map {
-            val target = mountTarget(it.target)
-            require(target != "/" || it.sourceKind == MountSource.VOLUME) { "根目录 / 只能使用系统卷" }
-            it.copy(target = target, volumeName = it.volumeName.trim(),
-                copyInitial = it.copyInitial || (target == "/" && it.sourceId.isEmpty()), sourcePath =
+            it.copy(target = mountTarget(it.target), sourcePath =
                 if (it.sourceKind == MountSource.WORKSPACE) MountRules.workspacePath(it.sourcePath) else it.sourcePath)
         }
         MountRules.validate(normalized)
@@ -409,7 +403,7 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
                 item(key = "workdir") {
                     EditorSection("工作目录与端口") {
                         DsField(workdir, { workdir = it }, label = "Workdir · 绝对目录，留空继承", enabled = !saving, mono = true,
-                            helper = "工作目录决定进程的启动位置。停止和重启会保留容器内的文件。")
+                            helper = "工作目录只决定进程从哪里执行，不是持久化目录；持久数据请配置下方挂载。")
                         DsField(ports, { ports = it }, label = "展示端口 · 如 8080/tcp、53/udp", enabled = !saving, mono = true, singleLine = false, minLines = 2,
                             helper = "可用换行、空格或逗号分隔多个 TCP/UDP 端口，省略协议默认 TCP。清空表示不展示端口。")
                         Callout("仅供界面展示/打开，不是 -p 映射，不会自动监听或修改服务配置。容器共享手机网络，请在服务内配置监听地址及端口。")
@@ -420,7 +414,7 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionTitle("目录与文件挂载")
                         Hint("新容器预填镜像 VOLUME 目录建议；原容器保留全部来源（包括旧版 /data 与映射根文件）。已有挂载应复用原来源及类型，不要用其他来源覆盖旧数据。")
-                        Hint("挂载 / 可使用独立系统卷。移除挂载会保留数据。删除容器默认保留卷和映射来源，也可选择清理未共享的数据。")
+                        Hint("新空目录/文件会隐藏目标原内容；新来源可复制未挂载目标的初始内容。移除挂载或删除容器默认保留卷和映射根来源，卸载应用会清除所有数据。")
                         if (mounts.isEmpty()) Callout("无挂载：rootfs 内数据随容器删除。", tone = Tone.Warn)
                     }
                 }
@@ -446,10 +440,8 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
             onConfirm = { save(values, restartApproved = true) }, onDismiss = { pendingRestart = null })
     }
     removeMount?.let { row ->
-        val system = row.request.target == "/"
-        ConfirmDialog(title = if (system) "移除系统卷？" else "移除原挂载？", subtitle = row.request.target,
-            text = if (system) "保存后将改用容器原来的根文件系统。系统卷会保留，卷内安装的软件和文件不会同步回原系统。"
-                else "原来源（卷、映射目录或文件）仍会保留，目标将重新显示 rootfs 内的内容，不会迁移来源数据。原目标不能替换成其他来源或类型；需要保留数据时请取消并复用原挂载。",
+        ConfirmDialog(title = "移除原挂载？", subtitle = row.request.target,
+            text = "原来源（卷、映射目录或文件）仍会保留，目标将重新显示 rootfs 内的内容，不会迁移来源数据。原目标不能替换成其他来源或类型；需要保留数据时请取消并复用原挂载。",
             confirmLabel = "仅移除挂载", danger = true,
             onConfirm = { mounts = mounts.filterNot { it.key == row.key }; removeMount = null }, onDismiss = { removeMount = null })
     }
@@ -474,19 +466,14 @@ private fun EditorMount(engine: Engine, request: MountRequest, volumes: List<Vol
     var menu by remember { mutableStateOf(false) }
     var browse by remember { mutableStateOf(false) }
     val workspace = request.sourceKind == MountSource.WORKSPACE
-    val system = runCatching { EditorInput.mountTarget(request.target) == "/" }.getOrDefault(false)
     Panel(spacing = 10.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PanelHeading(if (original) "原挂载" else "新增挂载", Modifier.weight(1f))
             if (original) Tag("保留原来源", icon = DsIcons.Lock)
         }
         DsField(request.target, { onChanged(request.copy(target = it)) }, label = if (original) "原目标（保留）" else "容器内目标 · 可省略开头 /",
-            placeholder = "app/data、etc/app.conf 或 /", enabled = enabled, readOnly = original, mono = true)
-        if (system && workspace) {
-            Callout("根目录 / 只能使用系统卷。请改用命名卷或填写其他目标。", tone = Tone.Warn)
-            DsButton("改用系统卷", { onChanged(MountRequest("/")) }, kind = ButtonKind.Outline,
-                icon = DsIcons.Database, enabled = enabled)
-        } else if (!original && !system) {
+            placeholder = "app/data 或 etc/app.conf", enabled = enabled, readOnly = original, mono = true)
+        if (!original) {
             val selection = when { !workspace -> "volume"; request.kind == MountKind.FILE -> "file"; else -> "directory" }
             Segmented(listOf("volume" to "命名卷", "directory" to "根来源目录", "file" to "根来源文件"), selection, { choice ->
                 when (choice) {
@@ -505,31 +492,25 @@ private fun EditorMount(engine: Engine, request: MountRequest, volumes: List<Vol
                 kind = ButtonKind.Tonal, icon = DsIcons.FolderOpen, enabled = enabled, compact = true)
         } else {
             val volume = volumes.find { it.id == request.sourceId }
-            val createLabel = if (system) "新建系统卷" else "新建命名卷（目录）"
-            val label = if (request.sourceId.isEmpty()) createLabel else "${volume?.name ?: "原卷"} · ${request.sourceId.take(8)}"
-            if (original) LabeledValue(if (system) "系统卷" else "数据卷", label)
+            val label = if (request.sourceId.isEmpty()) "新建命名卷（目录）" else "${volume?.name ?: "原卷"} · ${request.sourceId.take(8)}"
+            if (original) LabeledValue("数据卷", label)
             else Box {
                 DsButton(label, { menu = true }, Modifier.fillMaxWidth(), kind = ButtonKind.Outline, icon = DsIcons.Database, enabled = enabled)
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DsMenuItem(createLabel, { onChanged(MountRequest(request.target)); menu = false }, icon = DsIcons.Plus)
-                    EditorInput.selectableVolumes(volumes, system).forEach { v ->
+                    DsMenuItem("新建命名卷（目录）", { onChanged(MountRequest(request.target)); menu = false }, icon = DsIcons.Plus)
+                    volumes.forEach { v ->
                         val references = if (v.references < 0) LocalContext.current.getString(R.string.ui_unknown_references) else "${v.references} 配置引用"
                         DsMenuItem("${v.name} · ${v.id.take(8)} · $references", { onChanged(MountRequest(request.target, v.id, false)); menu = false }, icon = DsIcons.Database)
                     }
                 }
             }
-            if (!original && request.sourceId.isEmpty()) {
-                DsField(request.volumeName, { onChanged(request.copy(volumeName = it)) },
-                    label = "卷名称（可选）", placeholder = "留空自动命名", enabled = enabled,
-                    error = if (request.volumeName.trim().length > 64) "卷名称最多 64 个字符" else null)
-            } else if (!original && volume?.system != system) {
-                Callout("卷类型与目标不匹配，请重新选择卷。", tone = Tone.Warn)
-            }
         }
-        if (system && !workspace) {
-            if (request.sourceId.isEmpty()) Hint("首次创建会复制完整根文件系统。之后安装的软件和系统文件会保存在此卷中。")
-            else Hint("使用卷内已有系统，镜像中的系统文件不会覆盖它。")
-        } else if (!original && (workspace || request.sourceId.isEmpty())) {
+        if (!original && !workspace && request.sourceId.isEmpty()) {
+            DsField(request.volumeName, { onChanged(request.copy(volumeName = it)) },
+                label = "卷名称（可选）", placeholder = "留空自动命名", enabled = enabled,
+                error = if (request.volumeName.trim().length > 64) "卷名称最多 64 个字符" else null)
+        }
+        if (!original && (workspace || request.sourceId.isEmpty())) {
             CheckRow(if (request.kind == MountKind.FILE) "新来源复制未挂载目标的初始文件" else "新来源复制未挂载目录的初始内容",
                 request.copyInitial, { onChanged(request.copy(copyInitial = it)) }, enabled = enabled)
             if (workspace) Hint("已有来源直接复用，不覆盖；只有来源不存在时才复制或创建对应类型的空来源。")

@@ -144,21 +144,15 @@ class EngineTransferTest {
         assertEquals(setOf("mismatch.json", "incomplete.json"), pending.list()!!.toSet())
         assertTrue(File(home, "images/incomplete/config.json").isFile)
     }
-    @Test fun namedSystemVolumeIsExclusiveAndSurvivesContainerDeletion() = runBlocking {
+    @Test fun rejectsRootMountAndRetainsNamedDataVolume() = runBlocking {
         val image = engine.pull("fixture:latest")
-        val id = engine.create(image, "first", mounts = listOf(MountRequest("/", volumeName = "linux")))
-        val system = engine.configuredMounts(id).single()
-        val record = engine.volumes.value.single()
-        assertTrue(record.system)
-        assertEquals("linux", record.name)
-        val config = File(home, "volumes/${system.sourceId}/etc/config")
-        assertEquals("image default config", config.readText())
-        config.writeText("changed")
-        assertTrue(runCatching { engine.create(image, "busy", mounts = listOf(system.request())) }.isFailure)
-        engine.removeContainer(id)
-        val next = engine.create(image, "next", mounts = listOf(system.request()))
-        assertEquals(system, engine.configuredMounts(next).single())
-        assertEquals("changed", config.readText())
+        assertTrue(runCatching { engine.create(image, "invalid", mounts = listOf(MountRequest("/"))) }.isFailure)
+        val id = engine.create(image, "valid", workdir = "/", mounts = listOf(
+            MountRequest("/data", copyInitial = false, volumeName = "database")))
+        assertTrue(runCatching { engine.editAndRestart(id, null, emptyMap(), "/", null,
+            listOf(MountRequest("/")), restart = false) }.isFailure)
+        assertEquals("/data", engine.configuredMounts(id).single().target)
+        assertEquals("database", engine.volumes.value.single().name)
     }
 
     @Test fun deletionPreservesSourcesUnlessExplicitlySelected() = runBlocking {

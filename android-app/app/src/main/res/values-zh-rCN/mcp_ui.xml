@@ -50,6 +50,10 @@
     <string name="mcp_toggle_failed">MCP 启停失败，请检查配置、端口和本机日志。</string>
     <string name="mcp_settings_unavailable">无法读取 MCP 设置，服务未启动，已有令牌未被替换。请检查应用存储和本机日志。</string>
     <string name="mcp_operation_failed">MCP 操作失败，请检查端口、名单格式和本机日志。</string>
+    <string name="mcp_copy_address">复制本机 MCP 地址</string>
+    <string name="mcp_copied_address">已复制本机 MCP 地址</string>
+    <string name="mcp_copied_address_lan">已复制本机地址。其他设备连接时，请将 127.0.0.1 换成本机局域网 IP。</string>
+    <string name="mcp_copy_address_failed">无法复制 MCP 地址</string>
     <string name="mcp_lan_address">局域网 0.0.0.0:%1$s/mcp</string>
     <string name="mcp_local_address">本机 127.0.0.1:%1$s/mcp</string>
     <string name="mcp_listener_summary">控制当前监听。手动关闭服务也会关闭自动启动。</string>

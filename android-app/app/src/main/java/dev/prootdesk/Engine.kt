@@ -1629,6 +1629,34 @@ class Engine internal constructor(
             } finally { temp.delete() }
         }
     }
+    suspend fun backupContainer(id: String, uri: Uri) = withContext(Dispatchers.IO) {
+        transferActivity {
+            val archive = transferTemp()
+            try {
+                withFileNamespace(id, true) { ns, manifest ->
+                    check(!isContainerActive(id)) { "请先停止容器" }
+                    config(dir(id))
+                    val paths = ns.mounts.map { it.source.canonicalFile }
+                    for (other in containers.value.filter { isContainerActive(it.id) }) {
+                        val sources = fileNamespace(other.id).mounts
+                        check(sources.none { m -> paths.any { it.startsWith(m.source) || m.source.startsWith(it) } }) {
+                            "请停止使用相同数据的容器"
+                        }
+                    }
+                    core(listOf("container-backup", manifest.path, archive.path),
+                        namespaceTargets = listOf(dir(id).absolutePath, archive.path) + paths.map { it.path })
+                }
+                check(archive.length() in 1L..(10L shl 30))
+                val output = uriOutput(uri) ?: error("无法写入所选位置")
+                val input = try { archive.inputStream() } catch (e: Exception) {
+                    closeOwnedTransfer(output)
+                    throw e
+                }
+                copyStreams(input, output, 10L shl 30)
+            } finally { cleanupFileTemps(archive) }
+        }
+    }
+
     suspend fun exportImage(id: String, uri: Uri, format: String = "docker") = exportImageTo(id, format) { temp ->
         val output = uriOutput(uri) ?: error("无法写入所选归档位置")
         val input = try { Files.newInputStream(temp.toPath()) } catch (e: Exception) { runCatching { closeOwnedTransfer(output) }.onFailure { e.addSuppressed(it) }; throw e }

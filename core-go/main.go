@@ -62,6 +62,12 @@ func main() {
 		err = errors.New("usage: core pull <ref> <imageDir> | image-import <archive> <destObject> [reference] | image-export <object> <newArchive> [docker|oci] | metadata-refresh <imageDir> | clone <imageDir> <containerDir> | volume-init <objectDir> <guestPath> <volumeDir> | mount-init <objectDir> <guestPath> <newHostPath> <file|directory> | copy-path <source> <newDest> | verify <rootfs>")
 	} else {
 		switch os.Args[1] {
+		case "container-backup":
+			if len(os.Args) != 4 {
+				err = errors.New("container-backup manifest output")
+			} else {
+				err = containerBackup(os.Args[2], os.Args[3])
+			}
 		case "pull":
 			if len(os.Args) != 4 {
 				err = errors.New("pull requires reference and destination")

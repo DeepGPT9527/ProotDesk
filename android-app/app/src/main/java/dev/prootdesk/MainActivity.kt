@@ -76,7 +76,8 @@ internal class UiDrafts : androidx.lifecycle.ViewModel() {
 
 @Composable
 internal fun rememberUiDrafts(): UiDrafts {
-    val owner = LocalLifecycleOwner.current as androidx.lifecycle.ViewModelStoreOwner
+    val owner = LocalLifecycleOwner.current as? androidx.lifecycle.ViewModelStoreOwner
+        ?: return remember { UiDrafts() }
     return remember(owner) { androidx.lifecycle.ViewModelProvider(owner)[UiDrafts::class.java] }
 }
 
@@ -89,6 +90,24 @@ internal fun DiscardChangesDialog(onDiscard: () -> Unit, onContinue: () -> Unit)
         onConfirm = onDiscard, onDismiss = onContinue)
 }
 
+// Exception messages can contain command lines, credentials or private paths.
+internal fun uiCrashSummary(exception: Throwable): String {
+    val frames = exception.stackTrace
+    val trace = (frames.take(3) + frames.filter { it.className.startsWith("dev.prootdesk.") }.take(5))
+        .distinct().joinToString(" <- ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
+    return "UI crash ${exception.javaClass.name} $trace".take(1200)
+}
+
+private class UiCrashHandler(
+    private val engine: Engine,
+    private val previous: Thread.UncaughtExceptionHandler,
+) : Thread.UncaughtExceptionHandler {
+    override fun uncaughtException(thread: Thread, exception: Throwable) {
+        runCatching { engine.clientEvent(uiCrashSummary(exception), true) }
+        previous.uncaughtException(thread, exception)
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(newBase.withAppLanguage())
@@ -99,7 +118,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        setContent { DsTheme { App(Engine.get(this)) } }
+        val engine = Engine.get(this)
+        val main = Thread.currentThread()
+        val previous = main.uncaughtExceptionHandler
+        if (previous != null && previous !is UiCrashHandler) {
+            main.uncaughtExceptionHandler = UiCrashHandler(engine, previous)
+        }
+        setContent { DsTheme { App(engine) } }
     }
 }
 
@@ -485,7 +510,14 @@ fun App(engine: Engine) {
             },
             onCreate = { im ->
                 pullCompletionNotices = emptyList()
-                editImageId = im.id; editContainerId = null; tab = 1
+                val live = engine.images.value.firstOrNull {
+                    it.id == im.id && it.digest == im.digest && it.reference == im.reference
+                }
+                if (live == null) error = context.getString(R.string.ui_target_unavailable)
+                else {
+                    editImageId = live.id
+                    editContainerId = null
+                }
             })
     }
     deletion?.let { d ->

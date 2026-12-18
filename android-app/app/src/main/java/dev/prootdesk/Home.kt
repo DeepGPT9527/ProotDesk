@@ -1,5 +1,7 @@
 package dev.prootdesk
 
+import kotlinx.coroutines.launch
+
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.clickable
@@ -125,8 +127,40 @@ internal fun HomePane(
     onPull: () -> Unit, onImport: () -> Unit, onNewContainer: () -> Unit,
 ) {
     // Running containers first; name and ID keep each group stable across inventory refreshes.
+    var backupId by rememberSaveable { mutableStateOf<String?>(null) }
+    var backupPrompt by remember { mutableStateOf<ContainerRecord?>(null) }
+    var backingUp by remember { mutableStateOf(false) }
+    val backupScope = androidx.compose.runtime.rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val destination = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/gzip")
+    ) { uri ->
+        val id = backupId
+        backupId = null
+        if (uri != null && id != null) {
+            backingUp = true
+            backupScope.launch {
+                try {
+                    engine.backupContainer(id, uri)
+                    android.widget.Toast.makeText(context, "容器及数据备份完成", android.widget.Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    onError("备份失败。请停止共享数据的容器，确认空间与写入权限，删除不完整的归档。")
+                } finally { backingUp = false }
+            }
+        }
+    }
+    backupPrompt?.let { record ->
+        dev.prootdesk.ui.ConfirmDialog("备份容器和数据？",
+            "请先停止该容器和使用相同数据的容器。归档包含根文件系统、配置、数据卷和映射文件，可能含敏感数据，未加密。压缩包上限 10 GiB，完成前请留在此页。",
+            "选择保存位置", {
+                backupPrompt = null
+                backupId = record.id
+                try { destination.launch("ProotDesk-" + record.id + ".tar.gz") }
+                catch (e: Exception) { backupId = null; onError("无法选择备份位置") }
+            }, { backupPrompt = null }, subtitle = record.name)
+    }
     @Suppress("NAME_SHADOWING") val containers = remember(containers) { sortHomeContainers(containers) }
-    val context = LocalContext.current
     val appContext = context.applicationContext
     var imageSort by rememberSaveable {
         mutableStateOf(runCatching { HomeImageSort.valueOf(appContext.getSharedPreferences("prootdesk-ui", android.content.Context.MODE_PRIVATE)
@@ -202,7 +236,7 @@ internal fun HomePane(
                         UpgradeTaskCard(task, onLogs = { onUpgradeLogs(task) }, onSelect = onSelectContainer, onDelete = { onDeleteUpgrade(task) })
                     }
                     items(filteredContainers, key = { it.id }) { c ->
-                        ContainerCard(engine, c, highlighted = c.id == selected, onError = onError, onPower = { onPower(c) }, onRestart = { onRestart(c) },
+                        ContainerCard(engine, c, onBackup = { if (backingUp) onError("备份进行中") else if (c.state == Status.RUNNING) onError("请先停止容器再备份") else backupPrompt = c }, highlighted = c.id == selected, onError = onError, onPower = { onPower(c) }, onRestart = { onRestart(c) },
                             onTerminal = { onTerminal(c) }, onFiles = { onFiles(c) }, onEdit = { onEdit(c) }, onLogs = { onContainerLogs(c) },
                             onUpgrade = { onUpgrade(c) }, onRollback = { onRollback(c) }, onDelete = { onDeleteContainer(c) })
                     }
@@ -307,7 +341,7 @@ private fun FleetSummary(containers: List<ContainerRecord>) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ContainerCard(
-    engine: Engine, c: ContainerRecord, highlighted: Boolean, onError: (String) -> Unit,
+    engine: Engine, c: ContainerRecord, onBackup: () -> Unit, highlighted: Boolean, onError: (String) -> Unit,
     onPower: () -> Unit, onRestart: () -> Unit, onTerminal: () -> Unit, onFiles: () -> Unit, onEdit: () -> Unit, onLogs: () -> Unit,
     onUpgrade: () -> Unit, onRollback: () -> Unit, onDelete: () -> Unit,
 ) {
@@ -358,6 +392,7 @@ private fun ContainerCard(
                     DsMenuItem(stringResource(R.string.home_restart), { menu = false; onRestart() }, icon = DsIcons.RotateCw, enabled = running)
                     DsMenuItem(stringResource(R.string.home_edit), { menu = false; onEdit() }, icon = DsIcons.Pencil, enabled = !moving)
                     DsMenuItem(stringResource(R.string.home_choose_port), { menu = false; opener.request(true) }, icon = DsIcons.Plug, enabled = opener.running && !opener.opening)
+                    DsMenuItem("备份容器和数据", { menu = false; onBackup() }, icon = DsIcons.Database, enabled = !moving)
                     DsMenuItem(stringResource(R.string.home_upgrade), { menu = false; onUpgrade() }, icon = DsIcons.CircleArrowUp, enabled = c.supersededById == null && !moving)
                     if (c.upgradeFromId != null) DsMenuItem(stringResource(R.string.home_rollback), { menu = false; onRollback() }, icon = DsIcons.Undo2)
                     DsMenuItem(stringResource(R.string.home_remove), { menu = false; onDelete() }, icon = DsIcons.Trash2, danger = true)

@@ -55,7 +55,7 @@ internal fun ImageReferenceRow(reference: String, modifier: Modifier = Modifier,
             if (result.isFailure) Toast.makeText(context, context.getString(R.string.home_ref_copy_failed), Toast.LENGTH_SHORT).show()
         }, modifier = Modifier.size(40.dp, if (dense) 26.dp else 40.dp)) {
             Icon(if (copied) DsIcons.Check else DsIcons.Copy,
-                if (copied) context.getString(R.string.home_ref_copied) else context.getString(R.string.home_ref_copy), Modifier.size(18.dp),
+                if (copied) context.getString(R.string.home_ref_copied) else context.getString(R.string.home_ref_copy), Modifier.size(if (dense) 14.dp else 18.dp),
                 tint = if (copied) colors.ok else colors.textMuted)
         }
     }

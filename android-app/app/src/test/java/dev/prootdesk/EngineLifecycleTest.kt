@@ -268,7 +268,7 @@ class EngineLifecycleTest {
         repeat(2) {
             restartForRecovery()
             assertEquals(id, engine.containers.value.single().id)
-            assertEquals(1, engine.auditedVolumes().single().references)
+            assertEquals(2, engine.auditedVolumes().single().references)
             assertEquals("SUCCEEDED", engine.containerCreateTask("published")!!.state)
             assertEquals(3, engine.createRecoveryIssues.value.size)
             assertEquals(launches, builders.size)
@@ -312,7 +312,8 @@ class EngineLifecycleTest {
     }
 
     @Test fun reviewedCompleteStageRestoresOnceWithoutCloning() = runBlocking {
-        val id = container()
+        engine.pull("fixture:arm64")
+        val id = engine.create(engine.images.value.single().id, "restore", mounts = listOf(MountRequest("/db", copyInitial = false)))
         val published = File(home, "containers/$id")
         val stage = File(home, "containers/.creating-$id")
         val store = CreateTaskStore(home)
@@ -322,7 +323,11 @@ class EngineLifecycleTest {
         val launches = builders.size
         restartForRecovery()
         val row = engine.pendingReviews.value.single()
+        val volume = engine.auditedVolumes().single()
+        assertEquals(1, volume.references)
+        assertTrue(runCatching { engine.removeVolume(volume.id) }.isFailure)
         engine.restoreInterruptedTask(row)
+        assertEquals(1, engine.auditedVolumes().single().references)
         assertFalse(stage.exists())
         assertEquals("fixture", File(published, "rootfs/app").readText())
         assertTrue(engine.pendingReviews.value.isEmpty())

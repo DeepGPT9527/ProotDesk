@@ -216,7 +216,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
         actions = {
             if (file == null) {
                 DsIconButton(DsIcons.CornerDownLeft, "跳转到路径", { address = directory; jumping = true })
-                DsIconButton(DsIcons.RefreshCw, "刷新目录", { revision++ })
+                DsIconButton(DsIcons.RefreshCw, "刷新目录", { error = null; revision++ })
             } else {
                 val result = readResult
                 if (result != null && result.text != null && !result.truncated) DsButton("保存", {
@@ -310,7 +310,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
                             try {
                                 val more = withContext(Dispatchers.IO) { engine.listContainerFiles(container.id, requestedDirectory, offset, 100) }
                                 if (directory == requestedDirectory && revision == requestedRevision && listing === snapshot)
-                                    listing = more.copy(entries = (snapshot.entries + more.entries).distinctBy { it.path })
+                                    listing = snapshot.appendPage(more)
                             } catch (e: Exception) { if (e is CancellationException) throw e; error = context.getString(fileErrorHint(e)) }
                             finally { loadingMore = false }
                         }

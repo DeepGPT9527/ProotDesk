@@ -1,0 +1,26 @@
+<resources>
+    <string name="backup_action">Back up container and data</string>
+    <string name="backup_stop">Stop this container before backing it up.</string>
+    <string name="backup_hint">Stop this container and all others sharing its data. The backup includes the root filesystem, configuration, volumes and mapped files and folders. It may contain secrets and is not encrypted. Store it securely. Maximum compressed size is 10 GiB.</string>
+    <string name="backup_choose">Choose location</string>
+    <string name="backup_pack">Packing container and data…</string>
+    <string name="backup_write">Saving backup…</string>
+    <string name="backup_done">Container and data backed up.</string>
+    <string name="backup_failed">Backup failed. Stop containers sharing the data, check free space and write access, and discard any partial file.</string>
+    <string name="backup_cancelled">Backup cancelled. Discard any partial file.</string>
+    <string name="restore_action">Restore</string>
+    <string name="restore_title">Restore container</string>
+    <string name="restore_hint">Use only a trusted ProotDesk container backup (.tar.gz). This creates a stopped container with independent copies of its volumes and mapped data. Existing containers and data stay intact.</string>
+    <string name="restore_name">New container name</string>
+    <string name="restore_duplicate_name">That name is already in use.</string>
+    <string name="restore_invalid_name">Remove control characters from the name.</string>
+    <string name="restore_read">Reading backup…</string>
+    <string name="restore_unpack">Checking and unpacking data…</string>
+    <string name="restore_publish">Saving restored container…</string>
+    <string name="restore_done">Container restored. Review its settings before starting it.</string>
+    <string name="restore_failed">Restore failed. Check available space and choose a complete ProotDesk container backup. Docker and OCI images belong in Images.</string>
+    <string name="restore_cancelled">Restore cancelled. Check the container list before retrying.</string>
+    <string name="transfer_picker_failed">Could not open the file picker. Check that a system file manager is available.</string>
+    <string name="transfer_cancelling">Cancelling and cleaning up…</string>
+    <string name="transfer_wait">Keep this screen open. Large backups may take several minutes.</string>
+</resources>

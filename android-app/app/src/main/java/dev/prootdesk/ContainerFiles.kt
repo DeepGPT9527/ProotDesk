@@ -16,8 +16,17 @@ internal const val FILE_LIST_MAX_LIMIT = 500
 // Public DTOs contain guest paths only; never expose resolved Android host paths.
 data class ContainerFileEntry(val name: String, val path: String, val kind: String, val size: Long,
     val mode: String, val modifiedMs: Long, val mounted: Boolean)
-data class ContainerFileListing(val path: String, val entries: List<ContainerFileEntry>, val total: Int, val nextOffset: Int?)
+data class ContainerFileListing(val path: String, val entries: List<ContainerFileEntry>, val total: Int, val nextOffset: Int?, val skippedNonUtf8: Int = 0)
 data class FileReadResult(val dataBase64: String, val text: String?, val size: Long, val sha256: String, val truncated: Boolean)
+
+internal fun ContainerFileListing.appendPage(page: ContainerFileListing): ContainerFileListing {
+    if (page.path != path || page.total != total || page.skippedNonUtf8 != skippedNonUtf8) {
+        throw BrowserFileFailure(R.string.files_changed)
+    }
+    val paths = entries.mapTo(HashSet()) { it.path }
+    if (page.entries.any { !paths.add(it.path) }) throw BrowserFileFailure(R.string.files_changed)
+    return page.copy(entries = entries + page.entries)
+}
 
 internal data class FileMount(val source: File, val target: String, val kind: MountKind)
 /** Snapshot constructed only under Engine's container/volume locks from validated sources. */

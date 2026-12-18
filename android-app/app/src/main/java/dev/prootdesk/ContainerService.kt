@@ -32,17 +32,43 @@ internal class NotificationStop(private val scope: CoroutineScope) {
     }
 }
 
+// Android must receive startForeground before a short-lived job may stop the service.
+internal class ForegroundRequests {
+    private var pending = false
+    private var wanted = false
+
+    @Synchronized fun sync(active: Boolean, start: () -> Unit, stop: () -> Unit) {
+        wanted = active
+        if (pending) return
+        if (!active) return stop()
+        pending = true
+        try {
+            start()
+        } catch (e: Exception) {
+            pending = false
+            throw e
+        }
+    }
+
+    @Synchronized fun promoted(stop: () -> Unit) {
+        if (!pending) return
+        pending = false
+        if (!wanted) stop()
+    }
+}
+
 class ContainerService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val notificationStop = NotificationStop(serviceScope)
     companion object {
+        private val requests = ForegroundRequests()
+
         fun sync(context: android.content.Context) {
             val intent = Intent(context, ContainerService::class.java)
-            if (Engine.get(context).activityCount() > 0 || McpHost.isRunning()) {
-                context.startForegroundService(intent)
-            } else {
-                context.stopService(intent)
-            }
+            val active = Engine.get(context).activityCount() > 0 || McpHost.requiresForegroundService()
+            requests.sync(active, {
+                checkNotNull(context.startForegroundService(intent))
+            }, { context.stopService(intent) })
         }
     }
 
@@ -76,6 +102,12 @@ class ContainerService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("containers", withAppLanguage().getString(R.string.notification_channel),
             NotificationManager.IMPORTANCE_LOW))
+        val initial = Notification.Builder(this, "containers")
+            .setSmallIcon(R.drawable.ic_stat_prootdesk)
+            .setContentTitle(withAppLanguage().getString(R.string.notification_channel))
+            .setOngoing(true).build()
+        // Meet the platform deadline before looking up Engine or collecting the summary.
+        promote(initial)
         show()
     }
 
@@ -99,6 +131,10 @@ class ContainerService : Service() {
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, stopLabel, stop).build())
             .build()
+        promote(notification)
+    }
+
+    private fun promote(notification: Notification) {
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(1, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -117,6 +153,7 @@ class ContainerService : Service() {
             )
         } else {
             show()
+            requests.promoted { stopSelfResult(startId) }
         }
         return START_NOT_STICKY
     }

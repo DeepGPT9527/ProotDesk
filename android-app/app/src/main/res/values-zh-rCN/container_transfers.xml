@@ -1,0 +1,26 @@
+<resources>
+    <string name="backup_action">备份容器和数据</string>
+    <string name="backup_stop">请先停止容器再备份。</string>
+    <string name="backup_hint">请先停止该容器及使用相同数据的其他容器。备份包含根文件系统、配置、数据卷和映射的文件及目录，可能含敏感数据，未经加密，请妥善保管。压缩包上限 10 GiB。</string>
+    <string name="backup_choose">选择保存位置</string>
+    <string name="backup_pack">正在打包容器和数据…</string>
+    <string name="backup_write">正在保存备份…</string>
+    <string name="backup_done">容器及数据已备份。</string>
+    <string name="backup_failed">备份失败。请停止共享数据的容器，检查剩余空间与写入权限，并清除可能残留的不完整文件。</string>
+    <string name="backup_cancelled">已取消备份。如有不完整文件，请清除。</string>
+    <string name="restore_action">恢复</string>
+    <string name="restore_title">从备份恢复容器</string>
+    <string name="restore_hint">请仅使用来源可信的 ProotDesk 容器备份（.tar.gz）。恢复将创建一个已停止的新容器，并为数据卷和映射数据创建独立副本。原有容器和数据会保留。</string>
+    <string name="restore_name">新容器名称</string>
+    <string name="restore_duplicate_name">已有同名容器，请换一个名称。</string>
+    <string name="restore_invalid_name">名称不能包含控制字符。</string>
+    <string name="restore_read">正在读取备份…</string>
+    <string name="restore_unpack">正在校验并解压数据…</string>
+    <string name="restore_publish">正在保存恢复的容器…</string>
+    <string name="restore_done">容器已恢复，启动前请核对配置。</string>
+    <string name="restore_failed">恢复失败。请检查剩余空间并选择完整的 ProotDesk 容器备份。Docker 或 OCI 镜像请在镜像页导入。</string>
+    <string name="restore_cancelled">已取消恢复，重试前请核对容器列表。</string>
+    <string name="transfer_picker_failed">无法打开文件选择器，请检查系统文件管理器是否可用。</string>
+    <string name="transfer_cancelling">正在取消并清理临时文件…</string>
+    <string name="transfer_wait">请保持当前页面打开，大型备份可能需要几分钟。</string>
+</resources>

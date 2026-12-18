@@ -6,4 +6,5 @@
     <string name="ui_continue">Keep editing</string>
     <string name="ui_draft_lost">The previous draft is unavailable. Check the saved content before editing again.</string>
     <string name="ui_unknown_references">References unknown</string>
+    <string name="ui_skipped_non_utf8">Entries hidden due to invalid UTF-8 in their names (%1$d)</string>
 </resources>

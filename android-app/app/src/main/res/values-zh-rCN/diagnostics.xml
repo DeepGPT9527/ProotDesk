@@ -1,0 +1,7 @@
+<resources>
+    <string name="diagnostics_export">导出诊断摘要</string>
+    <string name="diagnostics_description">保存 JSON 文件，包含应用版本、Android API 级别、各状态的容器数量，以及内存中全部日志按来源统计的条数、警告数和错误数。筛选和暂停不影响统计。摘要不含日志原文、标识符和终端输出。</string>
+    <string name="diagnostics_choose">选择保存位置</string>
+    <string name="diagnostics_saved">已保存诊断摘要。</string>
+    <string name="diagnostics_failed">无法保存摘要。请检查剩余空间或选择其他位置。</string>
+</resources>

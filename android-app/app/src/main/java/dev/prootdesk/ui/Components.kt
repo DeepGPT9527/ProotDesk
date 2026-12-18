@@ -328,12 +328,13 @@ fun DsIconButton(
 fun QuickAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val colors = Ds.colors
     val ink = if (enabled) colors.text else colors.textMuted.copy(alpha = 0.5f)
-    Column(
-        modifier.clip(Ds.controlShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 8.dp, horizontal = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+    Row(
+        modifier.heightIn(min = 38.dp).clip(Ds.controlShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
     ) {
-        Icon(icon, null, Modifier.size(20.dp), tint = if (enabled) colors.textSecondary else ink)
-        Text(label, color = ink, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Icon(icon, null, Modifier.size(16.dp), tint = if (enabled) colors.textSecondary else ink)
+        Text(label, color = ink, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

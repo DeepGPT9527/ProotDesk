@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
@@ -45,7 +46,6 @@ import dev.prootdesk.ui.ButtonKind
 import dev.prootdesk.ui.Callout
 import dev.prootdesk.ui.Ds
 import dev.prootdesk.ui.DsButton
-import dev.prootdesk.ui.DsField
 import dev.prootdesk.ui.DsIconButton
 import dev.prootdesk.ui.DsIcons
 import dev.prootdesk.ui.DsMenuItem
@@ -125,8 +125,8 @@ internal fun HomePane(
     onPull: () -> Unit, onImport: () -> Unit, onNewContainer: () -> Unit,
 ) {
     // Running containers first; name and ID keep each group stable across inventory refreshes.
-    @Suppress("NAME_SHADOWING") val containers = remember(containers) { sortHomeContainers(containers) }
     val context = LocalContext.current
+    @Suppress("NAME_SHADOWING") val containers = remember(containers) { sortHomeContainers(containers) }
     val appContext = context.applicationContext
     var imageSort by rememberSaveable {
         mutableStateOf(runCatching { HomeImageSort.valueOf(appContext.getSharedPreferences("prootdesk-ui", android.content.Context.MODE_PRIVATE)
@@ -137,6 +137,11 @@ internal fun HomePane(
     var imageQuery by rememberSaveable { mutableStateOf("") }
     var containerFilter by rememberSaveable { mutableStateOf(HomeContainerFilter.ALL) }
     var imageFilter by rememberSaveable { mutableStateOf(HomeImageFilter.ALL) }
+    val transfers = rememberContainerTransfers(engine, containers, onError) { id ->
+        containerFilter = HomeContainerFilter.ALL
+        containerQuery = ""
+        onSelectContainer(id)
+    }
     val containerListState = rememberLazyListState()
     val imageListState = rememberLazyListState()
     val usedImageIds = remember(containers) { containers.mapTo(mutableSetOf()) { it.imageId } }
@@ -152,9 +157,16 @@ internal fun HomePane(
             val listPadding = PaddingValues(start = Ds.gutter, end = Ds.gutter, bottom = 96.dp)
             if (imageMode) {
                 if (images.isNotEmpty() || pulls.isNotEmpty() || imageQuery.isNotBlank() || imageFilter != HomeImageFilter.ALL) {
-                    HomeSearchField(imageQuery, { imageQuery = it }, stringResource(R.string.home_search_images), stringResource(R.string.home_image_query))
-                    Segmented(listOf(HomeImageFilter.ALL to stringResource(R.string.home_all), HomeImageFilter.USED to stringResource(R.string.home_used), HomeImageFilter.UNUSED to stringResource(R.string.home_unused)),
-                        imageFilter, { imageFilter = it }, Modifier.padding(horizontal = Ds.gutter, vertical = 2.dp))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Ds.gutter, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Segmented(
+                            listOf(HomeImageFilter.ALL to stringResource(R.string.home_all),
+                                HomeImageFilter.USED to stringResource(R.string.home_used),
+                                HomeImageFilter.UNUSED to stringResource(R.string.home_unused)),
+                            imageFilter, { imageFilter = it }, Modifier.weight(2f), compact = true,
+                        )
+                        CompactSearch(imageQuery, { imageQuery = it }, stringResource(R.string.home_search_images), Modifier.weight(1f))
+                    }
                     Row(Modifier.fillMaxWidth().padding(horizontal = Ds.gutter), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(stringResource(R.string.home_matches, filteredImages.size, images.size), Modifier.weight(1f), color = Ds.colors.textSecondary, style = MaterialTheme.typography.labelSmall)
@@ -182,18 +194,25 @@ internal fun HomePane(
                     }
                 }
             } else {
-                if (containers.isNotEmpty() || containerQuery.isNotBlank() || containerFilter != HomeContainerFilter.ALL) {
+                if (containers.isNotEmpty() || upgrades.isNotEmpty() || containerQuery.isNotBlank() || containerFilter != HomeContainerFilter.ALL) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = Ds.gutter, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ContainerStatusMenu(containerFilter) { containerFilter = it }
-                        CompactContainerSearch(containerQuery, { containerQuery = it }, Modifier.weight(1f))
+                        CompactSearch(containerQuery, { containerQuery = it }, stringResource(R.string.home_search_containers), Modifier.weight(1f))
                     }
-                    Box(Modifier.padding(horizontal = Ds.gutter, vertical = 3.dp)) { FleetSummary(containers) }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Ds.gutter), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { FleetSummary(containers) }
+                        DsButton(stringResource(R.string.restore_action), transfers.restore, kind = ButtonKind.Ghost, icon = DsIcons.History, compact = true)
+                    }
                 }
                 if (containers.isEmpty() && upgrades.isEmpty() && containerQuery.isBlank() && containerFilter == HomeContainerFilter.ALL) EmptyState(DsIcons.Box, stringResource(R.string.home_empty_containers),
-                    if (images.isEmpty()) stringResource(R.string.home_empty_containers_help) else androidx.compose.ui.res.pluralStringResource(R.plurals.home_available, images.size, images.size)) {
-                    if (images.isEmpty()) DsButton(stringResource(R.string.home_pull), onPull, icon = DsIcons.Download)
-                    else DsButton(stringResource(R.string.home_new_container), onNewContainer, icon = DsIcons.Plus)
+                    if (images.isEmpty()) stringResource(R.string.home_empty_containers_help) else androidx.compose.ui.res.pluralStringResource(R.plurals.home_available, images.size, images.size),
+                    modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (images.isEmpty()) DsButton(stringResource(R.string.home_pull), onPull, icon = DsIcons.Download)
+                        else DsButton(stringResource(R.string.home_new_container), onNewContainer, icon = DsIcons.Plus)
+                        DsButton(stringResource(R.string.restore_title), transfers.restore, kind = ButtonKind.Outline, icon = DsIcons.History)
+                    }
                 } else LazyColumn(state = containerListState, modifier = Modifier.fillMaxSize(), contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (filteredContainers.isEmpty() && (containerQuery.isNotBlank() || containerFilter != HomeContainerFilter.ALL)) item(key = "container-search-empty") {
                         EmptyState(DsIcons.Search, stringResource(R.string.home_no_container_match), stringResource(R.string.home_container_match_help))
@@ -202,7 +221,7 @@ internal fun HomePane(
                         UpgradeTaskCard(task, onLogs = { onUpgradeLogs(task) }, onSelect = onSelectContainer, onDelete = { onDeleteUpgrade(task) })
                     }
                     items(filteredContainers, key = { it.id }) { c ->
-                        ContainerCard(engine, c, highlighted = c.id == selected, onError = onError, onPower = { onPower(c) }, onRestart = { onRestart(c) },
+                        ContainerCard(engine, c, onBackup = { transfers.backup(c) }, highlighted = c.id == selected, onError = onError, onPower = { onPower(c) }, onRestart = { onRestart(c) },
                             onTerminal = { onTerminal(c) }, onFiles = { onFiles(c) }, onEdit = { onEdit(c) }, onLogs = { onContainerLogs(c) },
                             onUpgrade = { onUpgrade(c) }, onRollback = { onRollback(c) }, onDelete = { onDeleteContainer(c) })
                     }
@@ -266,21 +285,6 @@ private fun ImageSortMenu(sort: HomeImageSort, onSelect: (HomeImageSort) -> Unit
     }
 }
 
-@Composable
-private fun HomeSearchField(query: String, onQueryChange: (String) -> Unit, label: String, placeholder: String) {
-    DsField(
-        value = query,
-        onValueChange = onQueryChange,
-        label = label,
-        placeholder = placeholder,
-        modifier = Modifier.padding(horizontal = Ds.gutter, vertical = 2.dp),
-        mono = true,
-        trailing = if (query.isBlank()) null else ({
-            DsIconButton(DsIcons.X, stringResource(R.string.home_clear, label), { onQueryChange("") })
-        }),
-    )
-}
-
 /** One line that answers "is everything up?" before any card is read. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -307,7 +311,7 @@ private fun FleetSummary(containers: List<ContainerRecord>) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ContainerCard(
-    engine: Engine, c: ContainerRecord, highlighted: Boolean, onError: (String) -> Unit,
+    engine: Engine, c: ContainerRecord, onBackup: () -> Unit, highlighted: Boolean, onError: (String) -> Unit,
     onPower: () -> Unit, onRestart: () -> Unit, onTerminal: () -> Unit, onFiles: () -> Unit, onEdit: () -> Unit, onLogs: () -> Unit,
     onUpgrade: () -> Unit, onRollback: () -> Unit, onDelete: () -> Unit,
 ) {
@@ -318,10 +322,14 @@ private fun ContainerCard(
     val moving = c.state == Status.STARTING || c.state == Status.STOPPING
     val powerEnabled = (c.state == Status.STOPPED || c.state == Status.ERROR || running) && (c.supersededById == null || running)
     Panel(tone = when { c.state == Status.ERROR -> Tone.Danger; highlighted -> Tone.Accent; else -> null }, padding = PaddingValues(0.dp)) {
-        Row(Modifier.padding(start = 14.dp, top = 10.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 12.dp, top = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(c.name, color = colors.text, style = Ds.monoTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                StatusLine(c.state, c.exitCode)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(c.name, Modifier.weight(1f, fill = false), color = colors.text, style = Ds.monoTitle,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    StatusLine(c.state, c.exitCode)
+                }
+                ImageReferenceRow(c.image, leadingIcon = true, compact = true, dense = true)
             }
             PowerKey(
                 state = when { moving -> PowerState.Busy; running -> PowerState.On; else -> PowerState.Off },
@@ -334,9 +342,8 @@ private fun ContainerCard(
                 onClick = onPower, enabled = powerEnabled,
             )
         }
-        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ImageReferenceRow(c.image, leadingIcon = true)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (c.ports.isEmpty()) Tag(stringResource(R.string.home_no_ports), icon = DsIcons.Plug) else c.ports.forEach { PortJack(it) }
                 if (c.mounts.isNotEmpty()) Tag(androidx.compose.ui.res.pluralStringResource(R.plurals.home_mounts, c.mounts.size, c.mounts.size), icon = DsIcons.HardDrive)
                 Tag(displayBytes(c.imageBytes), icon = DsIcons.Package, mono = true)
@@ -347,7 +354,7 @@ private fun ContainerCard(
             c.error?.let { Callout(it, tone = Tone.Danger) }
         }
         Hairline()
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
             QuickAction(DsIcons.ExternalLink, if (opener.opening) stringResource(R.string.home_opening) else stringResource(R.string.home_open), { opener.request(false) }, Modifier.weight(1f), enabled = opener.running && !opener.opening)
             QuickAction(DsIcons.SquareTerminal, stringResource(R.string.home_terminal), onTerminal, Modifier.weight(1f), enabled = running)
             QuickAction(DsIcons.Folder, stringResource(R.string.nav_files), onFiles, Modifier.weight(1f), enabled = !moving)
@@ -358,6 +365,7 @@ private fun ContainerCard(
                     DsMenuItem(stringResource(R.string.home_restart), { menu = false; onRestart() }, icon = DsIcons.RotateCw, enabled = running)
                     DsMenuItem(stringResource(R.string.home_edit), { menu = false; onEdit() }, icon = DsIcons.Pencil, enabled = !moving)
                     DsMenuItem(stringResource(R.string.home_choose_port), { menu = false; opener.request(true) }, icon = DsIcons.Plug, enabled = opener.running && !opener.opening)
+                    DsMenuItem(stringResource(R.string.backup_action), { menu = false; onBackup() }, icon = DsIcons.Database, enabled = !moving)
                     DsMenuItem(stringResource(R.string.home_upgrade), { menu = false; onUpgrade() }, icon = DsIcons.CircleArrowUp, enabled = c.supersededById == null && !moving)
                     if (c.upgradeFromId != null) DsMenuItem(stringResource(R.string.home_rollback), { menu = false; onRollback() }, icon = DsIcons.Undo2)
                     DsMenuItem(stringResource(R.string.home_remove), { menu = false; onDelete() }, icon = DsIcons.Trash2, danger = true)

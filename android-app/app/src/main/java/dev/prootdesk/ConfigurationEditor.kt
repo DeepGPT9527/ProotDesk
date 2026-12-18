@@ -350,6 +350,31 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Ds.gutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (current != null || transition || missing) item(key = "state") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (current != null && !transition) {
+                            DsButton("载入上次启动配置", {
+                                saving = true
+                                scope.launch {
+                                    try {
+                                        val old = withContext(Dispatchers.IO) {
+                                            EditorInput.seed(loaded.defaults, engine.previousLaunchSettings(current.id),
+                                                loaded.originalMounts, current.name)
+                                        }
+                                        if (!draft.dirty()) {
+                                            name = old.name
+                                            cmd = old.cmd
+                                            env = old.env
+                                            workdir = old.workdir
+                                            ports = old.ports
+                                            error = null
+                                        }
+                                    } catch (e: Exception) {
+                                        if (e is CancellationException) throw e
+                                        error = "没有可读取的上一份配置，当前配置已保留。"
+                                    } finally { saving = false }
+                                }
+                            }, enabled = !saving && !draft.dirty())
+                            Hint("载入上次保存前的名称、命令、环境变量、工作目录和端口。请核对后保存。挂载和文件保持不变。")
+                        }
                         current?.let { StatusLine(it.state, it.exitCode) }
                         if (transition || missing) Callout(if (missing) "容器已不存在" else "启动/停止期间不能保存", tone = Tone.Danger)
                         else Hint("Cmd / Env 在启动主进程时生效：停止态保存后，下次启动使用；运行中保存需确认停止并重启，当前进程不会即时更新。")
@@ -389,7 +414,7 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionTitle("目录与文件挂载")
                         Hint("新容器预填镜像 VOLUME 目录建议；原容器保留全部来源（包括旧版 /data 与映射根文件）。已有挂载应复用原来源及类型，不要用其他来源覆盖旧数据。")
-                        Hint("新空目录/文件会隐藏目标原内容；新来源可复制未挂载目标的初始内容。移除挂载或删除容器会保留卷和映射根来源，卸载应用会清除所有数据。")
+                        Hint("新空目录/文件会隐藏目标原内容；新来源可复制未挂载目标的初始内容。移除挂载或删除容器默认保留卷和映射根来源，卸载应用会清除所有数据。")
                         if (mounts.isEmpty()) Callout("无挂载：rootfs 内数据随容器删除。", tone = Tone.Warn)
                     }
                 }
@@ -479,6 +504,11 @@ private fun EditorMount(engine: Engine, request: MountRequest, volumes: List<Vol
                     }
                 }
             }
+        }
+        if (!original && !workspace && request.sourceId.isEmpty()) {
+            DsField(request.volumeName, { onChanged(request.copy(volumeName = it)) },
+                label = "卷名称（可选）", placeholder = "留空自动命名", enabled = enabled,
+                error = if (request.volumeName.trim().length > 64) "卷名称最多 64 个字符" else null)
         }
         if (!original && (workspace || request.sourceId.isEmpty())) {
             CheckRow(if (request.kind == MountKind.FILE) "新来源复制未挂载目标的初始文件" else "新来源复制未挂载目录的初始内容",

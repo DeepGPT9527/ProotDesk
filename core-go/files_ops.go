@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type fsEntry struct {
@@ -86,7 +87,13 @@ func (n *fsNamespace) list(p string, offset, limit int) (map[string]any, error) 
 		}
 	}
 	ordered := make([]string, 0, len(names))
+	skippedNonUTF8 := 0
 	for name := range names {
+		// encoding/json replaces invalid bytes with U+FFFD, conflating distinct paths.
+		if !utf8.ValidString(name) {
+			skippedNonUTF8++
+			continue
+		}
 		if fsSystemPath(path.Join(r.guest, name)) {
 			continue
 		}
@@ -109,7 +116,7 @@ func (n *fsNamespace) list(p string, offset, limit int) (map[string]any, error) 
 	if offset < len(ordered) && limit < len(ordered)-offset {
 		next = offset + limit
 	}
-	return map[string]any{"stage": "fs", "type": "list", "path": r.guest, "entries": entries, "total": len(ordered), "nextOffset": next}, nil
+	return map[string]any{"stage": "fs", "type": "list", "path": r.guest, "entries": entries, "total": len(ordered), "nextOffset": next, "skippedNonUtf8": skippedNonUTF8}, nil
 }
 func fsHash(f *os.File, st unix.Stat_t, out io.Writer, maxBytes int64) (string, error) {
 	h := sha256.New()

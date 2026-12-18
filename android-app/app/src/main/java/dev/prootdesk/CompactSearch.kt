@@ -26,9 +26,8 @@ import dev.prootdesk.ui.Ds
 import dev.prootdesk.ui.DsIcons
 
 @Composable
-internal fun CompactContainerSearch(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun CompactSearch(value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier) {
     val colors = Ds.colors
-    val label = stringResource(R.string.home_search_containers)
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -39,13 +38,18 @@ internal fun CompactContainerSearch(value: String, onValueChange: (String) -> Un
         textStyle = Ds.monoSmall.copy(color = colors.text),
         cursorBrush = SolidColor(colors.accent),
         decorationBox = { input ->
-            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(DsIcons.Search, null, Modifier.size(14.dp), tint = colors.textMuted)
+                if (value.isEmpty()) Icon(DsIcons.Search, null, Modifier.size(14.dp), tint = colors.textMuted)
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) Text(label, color = colors.textMuted, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, style = Ds.monoSmall)
                     input()
+                }
+                if (value.isNotEmpty()) {
+                    androidx.compose.material3.IconButton({ onValueChange("") }, Modifier.size(32.dp)) {
+                        Icon(DsIcons.X, stringResource(R.string.home_clear, label), Modifier.size(16.dp), tint = colors.textMuted)
+                    }
                 }
             }
         },

@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.prootdesk.ui.ButtonKind
+import dev.prootdesk.ui.DsButton
 import dev.prootdesk.ui.Callout
 import dev.prootdesk.ui.ConfirmDialog
 import dev.prootdesk.ui.Ds
@@ -45,12 +47,7 @@ fun VolumeSettings(engine: Engine, onError: (String) -> Unit) {
     var confirmId by remember(engine) { mutableStateOf<String?>(null) }
     var deleting by remember(engine) { mutableStateOf(false) }
     Callout("卷独立于容器：删除容器默认保留数据卷。仅无配置引用的卷可删除；删除卷会永久清除其数据。")
-    val pending by engine.createRecoveryIssues.collectAsStateWithLifecycle()
-    if (pending.isNotEmpty() || auditFailed) {
-        if (pending.isNotEmpty()) Callout("待核对的容器目录已保留。请先备份并核对原配置，勿直接删除共享卷。\n" +
-            pending.take(10).joinToString("\n") + if (pending.size > 10) "\n共 ${pending.size} 项" else "")
-        dev.prootdesk.ui.DsButton("重新核对容器和卷引用", { scope.launch { engine.recheckCreates() } })
-    }
+    CreationReview(engine, onError)
     if (auditFailed) Callout("暂时无法核实卷引用，已停用删除。请检查容器配置是否完整。")
     if (volumes.isEmpty() && !auditFailed) EmptyState(DsIcons.Database, "暂无数据卷", "在创建/编辑容器时添加挂载即可创建或复用卷。")
     else if (volumes.isNotEmpty()) Panel(padding = PaddingValues(0.dp)) {
@@ -98,5 +95,94 @@ fun VolumeSettings(engine: Engine, onError: (String) -> Unit) {
                 }
             },
             onDismiss = { confirmId = null })
+    }
+}
+
+@Composable
+private fun CreationReview(engine: Engine, onError: (String) -> Unit) {
+    val issues by engine.createRecoveryIssues.collectAsStateWithLifecycle()
+    val reviews by engine.pendingReviews.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var selected by remember(engine) { mutableStateOf<CreateTask?>(null) }
+    var restoring by remember(engine) { mutableStateOf(false) }
+    var busy by remember(engine) { mutableStateOf(false) }
+    var limit by remember(engine) { mutableStateOf(5) }
+    var result by remember(engine) { mutableStateOf<String?>(null) }
+
+    fun runReview(failure: String, action: suspend () -> String) {
+        if (busy) return
+        busy = true
+        result = null
+        scope.launch {
+            try {
+                result = action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                onError(failure)
+            } finally {
+                selected = null
+                busy = false
+            }
+        }
+    }
+
+    if (issues.isNotEmpty()) Callout("以下目录或任务需要核对。请先备份并核对原配置，勿直接删除共享卷。\n" +
+        issues.take(limit).joinToString("\n") + if (issues.size > limit) "\n共 ${issues.size} 项" else "")
+    DsButton("重新核对容器和卷引用", {
+        runReview("核对失败。请检查应用存储是否可用，再重新核对。") {
+            engine.recheckCreates()
+            "核对完成，仍有 ${engine.pendingReviews.value.size} 条创建任务待处理。"
+        }
+    }, kind = ButtonKind.Tonal, busy = busy, enabled = !busy)
+    result?.let { Callout(it, onDismiss = { result = null }) }
+    if (reviews.isNotEmpty()) {
+        Text("待核对的创建任务 · ${reviews.size}", color = Ds.colors.text)
+        reviews.take(limit).forEach { row ->
+            Panel(spacing = 6.dp) {
+                Text(if (row.state == CreateTaskStore.INTERRUPTED) "创建中断" else "等待清理", color = Ds.colors.text)
+                Text("任务 ${row.id}\n容器 ${row.containerId}\n镜像 ${row.imageId}\n阶段 ${row.stage}",
+                    color = Ds.colors.textMuted, style = Ds.monoSmall)
+                val id = row.containerId
+                val staged = ".creating-$id" in issues
+                val conflicted = id in issues || issues.any {
+                    it.startsWith(".staging-clone-.creating-$id-") || it.startsWith(".staging-clone-$id-")
+                }
+                when {
+                    conflicted || (staged && row.state != CreateTaskStore.INTERRUPTED) -> Text("仍有容器目录或复制残留。请先备份，核对配置后再检查。", color = Ds.colors.textMuted)
+                    staged -> DsButton("核对并恢复", { restoring = true; selected = row }, enabled = !busy)
+                    else -> DsButton("核对并归档", { restoring = false; selected = row },
+                        kind = ButtonKind.Tonal, enabled = !busy)
+                }
+            }
+        }
+    }
+    if (limit < maxOf(issues.size, reviews.size)) {
+        DsButton("显示更多", { limit += 5 }, kind = ButtonKind.Ghost, enabled = !busy)
+    }
+    selected?.let { row ->
+        ConfirmDialog(
+            title = if (restoring) "恢复中断的容器？" else "归档已核对的任务？",
+            subtitle = "容器 ${row.containerId}",
+            text = if (restoring) "仅在暂存目录、容器配置和挂载记录完整且目标目录不存在时恢复。恢复后请检查配置再启动。"
+                else "请确认已核对容器列表和日志。仅在没有对应容器或暂存目录时归档。归档只更新任务记录，不会删除数据或重试创建。",
+            confirmLabel = if (restoring) "恢复容器" else "确认归档",
+            busy = busy,
+            confirmEnabled = row in reviews,
+            onConfirm = {
+                if (restoring) {
+                    runReview("未能确认恢复结果。请重新核对容器列表、暂存配置和挂载记录，保留原始数据。") {
+                        engine.restoreInterruptedTask(row)
+                        "已恢复容器 ${row.containerId}。启动前请核对配置。"
+                    }
+                } else {
+                    runReview("未能确认归档结果。请重新核对任务状态、容器目录和暂存文件。") {
+                        engine.archiveReviewedTask(row)
+                        "已归档任务 ${row.id}。"
+                    }
+                }
+            },
+            onDismiss = { selected = null }
+        )
     }
 }

@@ -28,8 +28,13 @@
     <string name="action_delete_image">Delete image?</string>
     <string name="action_delete_container">Delete container?</string>
     <string name="action_delete_image_hint">Only images unused by containers can be deleted.</string>
-    <string name="action_delete_container_hint">This stops the container and permanently deletes its rootfs, logs and configuration. Volumes are retained. Unused volumes can be deleted separately in Settings.</string>
+    <string name="action_delete_container_hint">This permanently removes the container, its private filesystem, logs and configuration. Mounted data is kept by default.</string>
     <string name="action_delete">Delete</string>
     <string name="action_remove_active">Stop the download and remove the task and its incomplete staging files. Shared caches and created images are kept.</string>
     <string name="action_remove_paused">Remove the task and its incomplete staging files. Shared caches and created images are kept.</string>
+    <string name="action_delete_sources">Also delete exclusive volumes and mapped data</string>
+    <string name="action_sources_unavailable">Could not verify references. Mounted data will be kept.</string>
+    <string name="action_sources_checking">Checking references…</string>
+    <string name="action_sources_none">No exclusive sources to delete.</string>
+    <string name="action_sources_scope">Selecting this permanently deletes the sources below, including all files inside mapped directories. Shared sources and the mapping root are kept.</string>
 </resources>

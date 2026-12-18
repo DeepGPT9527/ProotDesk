@@ -139,6 +139,7 @@ class Engine internal constructor(
     val images = MutableStateFlow<List<ImageRecord>>(emptyList())
     val containers = MutableStateFlow<List<ContainerRecord>>(emptyList())
     val taskLog = MutableStateFlow("")
+    val pendingReviews = MutableStateFlow<List<CreateTask>>(emptyList())
     val createRecoveryIssues = MutableStateFlow<List<String>>(emptyList())
     init {
         recoverCandidateDeletes()
@@ -169,9 +170,50 @@ class Engine internal constructor(
                     .onFailure { issues.add(id) }
             } else if (published != null || !Files.notExists(dir(id).toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 issues.add(id)
+            } else if (!hasCreateStage(id)) {
+                issues.add("未找到容器目录，创建任务待核对：" + row.id)
             }
         }
+        pendingReviews.value = createTaskStore.unresolvedTasks()
         createRecoveryIssues.value = issues.toList()
+    }
+
+    suspend fun archiveReviewedTask(row: CreateTask) = reviewCreate(row, restore = false)
+
+    suspend fun restoreInterruptedTask(row: CreateTask) = reviewCreate(row, restore = true)
+
+    private suspend fun reviewCreate(row: CreateTask, restore: Boolean) = withContext(Dispatchers.IO) {
+        volumeMutex.withLock {
+            inventory.withLock {
+                val id = row.containerId
+                val stage = createStage(id)
+                check(row in createTaskStore.unresolvedTasks() && !createJobs.containsKey(row.id))
+                requireCoreTargetIdle(stage)
+                val target = dir(id).toPath()
+                check(Files.notExists(target, LinkOption.NOFOLLOW_LINKS))
+                if (restore) {
+                    check(row.state == CreateTaskStore.INTERRUPTED)
+                    val entries = checkNotNull(containerRoot.listFiles())
+                    check(entries.none { it.name.startsWith(".staging-clone-.creating-$id-") ||
+                        it.name.startsWith(".staging-clone-$id-") })
+                    config(stage).getString("image")
+                    check(Files.isDirectory(File(stage, "rootfs").toPath(), LinkOption.NOFOLLOW_LINKS))
+                    val file = File(stage, "meta.json")
+                    check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS))
+                    val metadata = JSONObject(file.readText())
+                    check(metadata.getString("imageId") == row.imageId && metadata.getString("name").isNotBlank())
+                    check(metadata.getInt("schemaVersion") == 3)
+                    volumeStore.readMounts(metadata, id).forEach { volumeStore.source(it) }
+                    Files.move(stage.toPath(), target, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                } else {
+                    check(!hasCreateStage(id))
+                    createTaskStore.archive(row.id)
+                }
+                refresh()
+                reconcileCreates()
+                check(row !in pendingReviews.value)
+            }
+        }
     }
 
     suspend fun recheckCreates() = withContext(Dispatchers.IO) {
@@ -306,7 +348,7 @@ class Engine internal constructor(
             p = launch(builder(listOf(File(native, "libcore.so").path) + args, extraEnv))
             run?.process = p // Register even if cancellation arrived during launch().
             val target = when (args.firstOrNull()) {
-                "pull", "clone", "image-import", "copy-path", "image-export" -> args.getOrNull(2)
+                "pull", "clone", "container-restore", "image-import", "copy-path", "image-export" -> args.getOrNull(2)
                 "volume-init", "mount-init" -> args.getOrNull(3)
                 else -> null
             }
@@ -1407,12 +1449,28 @@ class Engine internal constructor(
                 .onFailure { task("升级容器删除尚未完成，请检查存储后重新打开应用", scopeId = source.name) }
         }
     }
-    private suspend fun removeContainerLocked(id: String, oldId: String? = null) {
+    internal suspend fun previewDeletion(id: String) = withContext(Dispatchers.IO) {
+        lock(id).withLock { volumeMutex.withLock {
+            volumeStore.deletionPlan(containerRoot, id, configuredMounts(id))
+        } }
+    }
+
+    private suspend fun removeContainerLocked(id: String, oldId: String? = null, cleanup: ContainerDeletion? = null) {
         requireContainer(id); requireCoreTargetIdle(dir(id))
+        if (cleanup != null) {
+            check(cleanup.owner == id && configuredMounts(id) == cleanup.mounts) { "挂载配置已变更，请重新确认删除" }
+        }
         stopLocked(id)
         check(processes[id] == null && sessions[id].isNullOrEmpty()) { "Container cleanup pending" }
         volumeMutex.withLock {
             try {
+                if (cleanup != null) {
+                    check(volumeStore.deletionPlan(containerRoot, id, configuredMounts(id)) == cleanup) {
+                        "挂载或引用已变更，请重新确认删除"
+                    }
+                    requireSourcesUnreserved(cleanup.removable.keys.toList())
+                    cleanup.removable.keys.forEach { requireCoreTargetIdle(volumeStore.source(it)) }
+                }
                 val old = oldId?.takeUnless { Files.notExists(dir(it).toPath(), LinkOption.NOFOLLOW_LINKS) }?.let { meta(it) }
                 if (oldId != null && old != null && old.optString("supersededById") == id) {
                     check(oldId != id && meta(id).optString("upgradeFromId") == oldId)
@@ -1424,16 +1482,21 @@ class Engine internal constructor(
                 } else {
                     SafeFiles.deleteTree(dir(id)); SafeFiles.deleteTree(File(home, "runtime/$id"))
                 }
+                if (cleanup != null) {
+                    try { volumeStore.deleteExclusiveSources(containerRoot, cleanup) }
+                    catch (e: Exception) { throw IllegalStateException("容器已删除，但挂载数据未全部清理，请检查卷和映射来源", e) }
+                }
             } finally { inventory.withLock { refresh() } }
         }
     }
-    suspend fun removeContainer(id: String) = withContext(Dispatchers.IO) {
+    suspend fun removeContainer(id: String) = removeContainer(id, null)
+    internal suspend fun removeContainer(id: String, cleanup: ContainerDeletion?) = withContext(Dispatchers.IO) {
         val oldId = lock(id).withLock {
             requireContainer(id)
             meta(id).optString("upgradeFromId").takeIf { it.isNotBlank() }?.also { valid(it) }
         }
-        if (oldId == null) lock(id).withLock { removeContainerLocked(id) }
-        else withContainerLocks(id, oldId) { removeContainerLocked(id, oldId) }
+        if (oldId == null) lock(id).withLock { removeContainerLocked(id, cleanup = cleanup) }
+        else withContainerLocks(id, oldId) { removeContainerLocked(id, oldId, cleanup) }
     }
     suspend fun removeImage(id: String) = withContext(Dispatchers.IO) {
         lock("image-$id").withLock {
@@ -1587,6 +1650,105 @@ class Engine internal constructor(
             } finally { temp.delete() }
         }
     }
+    suspend fun backupContainer(id: String, uri: Uri, progress: (String) -> Unit = {}) = withContext(Dispatchers.IO) {
+        transferActivity {
+            val archive = transferTemp()
+            try {
+                progress("pack")
+                withFileNamespace(id, true) { ns, manifest ->
+                    check(!isContainerActive(id)) { "请先停止容器" }
+                    config(dir(id))
+                    val paths = ns.mounts.map { it.source.canonicalFile }
+                    for (other in containers.value.filter { isContainerActive(it.id) }) {
+                        val sources = fileNamespace(other.id).mounts
+                        check(sources.none { m -> paths.any { it.startsWith(m.source) || m.source.startsWith(it) } }) {
+                            "请停止使用相同数据的容器"
+                        }
+                    }
+                    core(listOf("container-backup", manifest.path, archive.path),
+                        namespaceTargets = listOf(dir(id).absolutePath, archive.path) + paths.map { it.path })
+                }
+                check(archive.length() in 1L..(10L shl 30))
+                progress("write")
+                currentCoroutineContext().ensureActive()
+                val output = uriOutput(uri) ?: error("无法写入所选位置")
+                try {
+                    val input = try { archive.inputStream() } catch (e: Exception) {
+                        closeOwnedTransfer(output)
+                        throw e
+                    }
+                    copyStreams(input, output, 10L shl 30)
+                } catch (e: Exception) {
+                    // The picker creates a new document specifically for this backup.
+                    runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+                    throw e
+                }
+            } finally { cleanupFileTemps(archive) }
+        }
+    }
+
+    suspend fun restoreContainer(uri: Uri, name: String, progress: (String) -> Unit = {}): String = withContext(Dispatchers.IO) {
+        val label = name.trim()
+        require(label.isNotBlank() && label.none { it.isISOControl() }) { "容器名称无效" }
+        fun checkName() = require(containers.value.none { it.name == label }) { "容器名称已存在" }
+        checkName()
+        transferActivity {
+            val newId = id()
+            val work = transferTemp()
+            Files.createDirectory(work.toPath())
+            val archive = File(work, "backup")
+            val unpacked = File(work, "payload")
+            try {
+                progress("read")
+                uriToTemp(uri, archive, 10L shl 30)
+                progress("unpack")
+                core(listOf("container-restore", archive.path, unpacked.path), namespaceTargets = listOf(work.path))
+                requireCoreTargetIdle(work)
+                val original = JSONObject(File(unpacked, "meta.json").readText())
+                val mounts = volumeStore.readMounts(original, newId)
+                val cfg = config(unpacked)
+                val imageId = images.value.firstOrNull {
+                    it.digest.isNotBlank() && it.digest == cfg.optString("digest") && it.reference == cfg.optString("image")
+                }?.id ?: id()
+                val settings = restoredSettings(original, cfg, label, imageId)
+                volumeMutex.withLock { runtimeMountMutex.withLock { inventory.withLock {
+                    checkName()
+                    requireStageAvailable(newId)
+                    check(scope.isActive)
+                    if (mounts.any { it.sourceKind == MountSource.WORKSPACE }) {
+                        check(containers.value.filter { isContainerActive(it.id) }.none { active ->
+                            configuredMounts(active.id).any { it.sourceKind == MountSource.WORKSPACE && it.sourcePath == "." }
+                        }) { "请先停止映射整个工作区的容器" }
+                    }
+                    progress("publish")
+                    currentCoroutineContext().ensureActive()
+                    withContext(NonCancellable) {
+                        val created = mutableListOf<String>()
+                        val stage = createStage(newId)
+                        try {
+                            val fresh = volumeStore.restorePayloads(File(unpacked, "mounts"), mounts, label, created)
+                            requireSourcesUnreserved(fresh)
+                            settings.put("mounts", volumeStore.json(fresh))
+                            Files.createDirectory(stage.toPath())
+                            for (entry in listOf("rootfs", "config.json")) {
+                                Files.move(File(unpacked, entry).toPath(), File(stage, entry).toPath())
+                            }
+                            publishStage(newId, settings)
+                        } catch (e: Exception) {
+                            runCatching { SafeFiles.deleteTree(stage) }.onFailure(e::addSuppressed)
+                            runCatching { volumeStore.rollback(created) }.onFailure(e::addSuppressed)
+                            throw e
+                        }
+                        refresh()
+                    }
+                } } }
+                newId
+            } finally {
+                if (coreTargetIdle(work)) SafeFiles.deleteTree(work)
+            }
+        }
+    }
+
     suspend fun exportImage(id: String, uri: Uri, format: String = "docker") = exportImageTo(id, format) { temp ->
         val output = uriOutput(uri) ?: error("无法写入所选归档位置")
         val input = try { Files.newInputStream(temp.toPath()) } catch (e: Exception) { runCatching { closeOwnedTransfer(output) }.onFailure { e.addSuppressed(it) }; throw e }
@@ -1962,6 +2124,9 @@ class Engine internal constructor(
         var event: JSONObject? = null
         val targets = listOf(namespace.rootfs.canonicalPath, manifest.canonicalPath) + namespace.mounts.map { it.source.canonicalPath } + temps.map { it.canonicalPath }
         core(listOf("fs-$operation", manifest.canonicalPath) + args, namespaceTargets = targets) { value ->
+            if (value.optString("stage") == "fs" && value.optString("type") == "error") {
+                throw browserFileFailure(value.optString("message"))
+            }
             if (value.optString("stage") == "fs" && value.optString("type") == operation) {
                 require(event == null) { "重复文件操作结果" }; event = value
             }
@@ -1976,8 +2141,10 @@ class Engine internal constructor(
             val value = fsOperation(namespace, manifest, "list", listOf(guest, offset.toString(), limit.toString()))
             require(value.getString("path") == guest)
             val entries = value.getJSONArray("entries"); require(entries.length() <= limit)
+            val seenPaths = HashSet<String>()
             val result = (0 until entries.length()).map { index ->
                 val e = entries.getJSONObject(index); val entryPath = ContainerNamespace.guestPath(e.getString("path"))
+                require(seenPaths.add(entryPath)) { "文件列表包含重复路径" }
                 require(entryPath.substringBeforeLast('/', "").ifEmpty { "/" } == guest && e.getString("name") == entryPath.substringAfterLast('/')) { "文件列表返回路径不属于请求目录" }
                 val kind = e.getString("kind"); require(kind in listOf("file", "directory", "symlink"))
                 val size = e.getLong("size"); require(size >= 0)
@@ -1986,7 +2153,9 @@ class Engine internal constructor(
             }
             val total = value.getInt("total"); require(total >= 0)
             val next = if (value.isNull("nextOffset")) null else value.getInt("nextOffset").also { require(it > offset && it <= total) }
-            ContainerFileListing(guest, result, total, next)
+            val skipped = value.optInt("skippedNonUtf8", 0)
+            require(skipped >= 0)
+            ContainerFileListing(guest, result, total, next, skipped)
         }
     }
     private suspend fun readFileTemp(namespace: ContainerNamespace, manifest: File, guest: String, output: File, maxBytes: Long): JSONObject {
@@ -2062,6 +2231,17 @@ class Engine internal constructor(
     }
     suspend fun deleteContainerPath(id: String, path: String, recursive: Boolean = false) {
         withFileNamespace(id, true) { namespace, manifest -> fsOperation(namespace, manifest, "delete", listOf(namespace.requireMutation(path), recursive.toString())) }
+    }
+
+    internal fun previousLaunchSettings(id: String): JSONObject {
+        val current = meta(id)
+        val file = File(dir(id), "meta.prev.json")
+        check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS))
+        val previous = JSONObject(file.readText())
+        check(previous.getString("imageId") == current.getString("imageId"))
+        previous.getJSONObject("env")
+        previous.getString("name")
+        return previous
     }
 
     fun editable(id: String): JSONObject = meta(id)

@@ -698,6 +698,7 @@ func imageImport(archive, dest, reference string) error {
 		if err != nil {
 			return err
 		}
+		cfg.ImportedArchive = true
 		encoded, err := json.MarshalIndent(cfg, "", "  ")
 		if err != nil {
 			return err

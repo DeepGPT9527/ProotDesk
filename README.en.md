@@ -4,15 +4,15 @@
 
 ProotDesk runs Linux userspace on Android without root. Pull `linux/arm64` images, create writable containers with PRoot, and manage them through the terminal, files, logs or an optional local MCP server.
 
-**0.0.1 · Android 8.0+ · ARM64 · version code 19 · `dev.prootdesk`**
+**0.0.2 · Android 8.0+ · ARM64 · version code 20 · `dev.prootdesk`**
 
-[Download signed APK](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1/ProotDesk-0.0.1-final-arm64-release.apk) · [Release and all assets](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.1) · [Test report](docs/VALIDATION-0.0.1.md) · [Report an issue](https://github.com/DeepGPT9527/ProotDesk/issues)
+[Download signed APK](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.2/ProotDesk-0.0.2-final-arm64-release.apk) · [Release and all assets](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.2) · [Test report](docs/VALIDATION-0.0.2.md) · [Report an issue](https://github.com/DeepGPT9527/ProotDesk/issues)
 
 Starting with 0.0.1, GitHub releases use the project signing certificate. Android may reject an in-place upgrade from a self-signed beta or debug build. Back up data outside the app and verify recovery first. Uninstalling removes private app data. Device testing is pending.
 
 ## Verify downloads
 
-Download the signed APK, matching source archive, manifest and [SHA256SUMS](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1/SHA256SUMS) to one directory. Run `sha256sum -c SHA256SUMS`. This excludes GitHub’s auto-generated source archives. Run `apksigner verify --verbose --print-certs` on the APK and compare its certificate fingerprint with `signing.certificateSHA256` in the manifest. Keep the verified fingerprint for future updates.
+Download the signed APK, matching source archive, manifest and [SHA256SUMS](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.2/SHA256SUMS) to one directory. Run `sha256sum -c SHA256SUMS`. This excludes GitHub’s auto-generated source archives. Run `apksigner verify --verbose --print-certs` on the APK and compare its certificate fingerprint with `signing.certificateSHA256` in the manifest. Keep the verified fingerprint for future updates.
 
 > PRoot shares the phone's kernel and network. It offers no security sandbox. Only run trusted images and start with disposable data.
 
@@ -39,6 +39,8 @@ Cmd is an argument array appended to the image's fixed Entrypoint. A blank value
 - **App and background work.** Choose system language, Simplified Chinese or English in Settings. Some screens still include Chinese text. Tap the circled question marks for help. Android may stop foreground services or restrict notifications. The app offers no boot startup, automatic container restart, CPU or memory limits, Docker daemon or API, Dockerfile builds or Docker Compose.
 
 ## Backup and upgrades
+
+Stop the container and any other containers writing to the same data. Use the container menu to back up its writable filesystem, configuration and mounted data. Select Restore on the Containers page and enter a new name. The restored container starts in the stopped state with separate copies of its data. Keep the unencrypted archive private.
 
 **An exported image is a flattened snapshot of the image root filesystem.** It omits writable container changes and mounted data. Original registry layers and digests are not preserved. Uninstalling or clearing app data removes private storage.
 

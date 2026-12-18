@@ -79,13 +79,11 @@ internal fun SettingsScreen(engine: Engine, uiSettings: UiSettings, version: Str
     }
 }
 
+internal fun settingsMcpHost(load: () -> McpHost): McpHost? =
+    try { load() } catch (_: Exception) { null }
+
 @Composable
 private fun SettingsHome(engine: Engine, version: String, onPage: (SettingsPage?) -> Unit) {
-    val context = LocalContext.current.applicationContext
-    val host = remember(context, engine) { McpHost.get(context, engine) }
-    val mcp by host.access.settings.collectAsState()
-    val mcpRunning by host.running.collectAsState()
-    val mcpCleaning by host.cleaningUp.collectAsState()
     val families by engine.ipFamilies.collectAsStateWithLifecycle()
     val mirrors by engine.mirrorSources.collectAsState()
     val volumes by engine.volumes.collectAsStateWithLifecycle()
@@ -93,9 +91,21 @@ private fun SettingsHome(engine: Engine, version: String, onPage: (SettingsPage?
         LanguageSettings()
         SectionTitle(stringResource(R.string.settings_connections))
         Panel(padding = PaddingValues(0.dp)) {
-            SettingRow(DsIcons.Network, stringResource(SettingsPage.Mcp.titleRes), { onPage(SettingsPage.Mcp) },
-                summary = settingsMcpSummary(mcpRunning, mcpCleaning, mcp),
-                tone = if (mcpRunning) Tone.Ok else Tone.Neutral)
+            val context = LocalContext.current.applicationContext
+            val host = remember(context, engine) { settingsMcpHost { McpHost.get(context, engine) } }
+            val title = stringResource(SettingsPage.Mcp.titleRes)
+            val openMcp = { onPage(SettingsPage.Mcp) }
+            if (host == null) {
+                SettingRow(DsIcons.Network, title, openMcp,
+                    summary = stringResource(R.string.mcp_settings_unavailable), tone = Tone.Warn)
+            } else {
+                val mcp by host.access.settings.collectAsState()
+                val mcpRunning by host.running.collectAsState()
+                val mcpCleaning by host.cleaningUp.collectAsState()
+                SettingRow(DsIcons.Network, title, openMcp,
+                    summary = settingsMcpSummary(mcpRunning, mcpCleaning, mcp),
+                    tone = if (mcpRunning) Tone.Ok else Tone.Neutral)
+            }
         }
         SectionTitle(stringResource(R.string.settings_images))
         Panel(padding = PaddingValues(0.dp)) {

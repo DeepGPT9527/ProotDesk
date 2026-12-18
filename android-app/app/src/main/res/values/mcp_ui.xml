@@ -50,6 +50,10 @@
     <string name="mcp_toggle_failed">Could not start or stop MCP. Check settings, port and local logs.</string>
     <string name="mcp_settings_unavailable">Could not read MCP settings. The service did not start and existing tokens were left unchanged. Check app storage and local logs.</string>
     <string name="mcp_operation_failed">MCP operation failed. Check the port, origin list format and local logs.</string>
+    <string name="mcp_copy_address">Copy local MCP URL</string>
+    <string name="mcp_copied_address">Local MCP URL copied</string>
+    <string name="mcp_copied_address_lan">Local URL copied. For other devices, replace 127.0.0.1 with this device’s LAN IP.</string>
+    <string name="mcp_copy_address_failed">Could not copy MCP URL</string>
     <string name="mcp_lan_address">LAN 0.0.0.0:%1$s/mcp</string>
     <string name="mcp_local_address">Local 127.0.0.1:%1$s/mcp</string>
     <string name="mcp_listener_summary">Controls the current listener. Stopping it manually also turns off automatic startup.</string>

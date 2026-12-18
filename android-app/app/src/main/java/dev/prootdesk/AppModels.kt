@@ -34,7 +34,8 @@ data class ImageDefaults(
 enum class MountSource { VOLUME, WORKSPACE }
 enum class MountKind { DIRECTORY, FILE }
 data class MountRequest(val target: String, val sourceId: String = "", val copyInitial: Boolean = true,
-    val sourceKind: MountSource = MountSource.VOLUME, val sourcePath: String = "", val kind: MountKind = MountKind.DIRECTORY)
+    val sourceKind: MountSource = MountSource.VOLUME, val sourcePath: String = "", val kind: MountKind = MountKind.DIRECTORY,
+    val volumeName: String = "")
 data class VolumeMount(val sourceId: String, val target: String,
     val sourceKind: MountSource = MountSource.VOLUME, val sourcePath: String = "", val kind: MountKind = MountKind.DIRECTORY) {
     fun request() = MountRequest(target, sourceId, false, sourceKind, sourcePath, kind)
@@ -58,7 +59,7 @@ object MountRules {
         val text = raw.trim()
         require(text.startsWith('/') && !text.contains('\u0000') && text.split('/').none { it == ".." }) { "挂载目标须为容器内绝对目录，不能包含 .." }
         val value = Paths.get(text).normalize().toString().trimEnd('/')
-        require(value.isNotEmpty() && value != "/") { "不能覆盖容器根目录" }
+        require(value.isNotEmpty() && value != "/") { "不能覆盖容器根目录，请挂载具体数据目录，例如 /data" }
         require(listOf("/proc", "/sys", "/dev").none { value == it || value.startsWith("$it/") }) { "不能覆盖系统设备或进程目录" }
         return value
     }
@@ -70,6 +71,7 @@ object MountRules {
     fun validate(mounts: List<MountRequest>) {
         val targets = mounts.map { target(it.target) }
         mounts.forEach {
+            require(it.volumeName.length <= 64 && it.volumeName.none { ch -> ch.isISOControl() }) { "卷名称不能超过 64 个字符或含控制字符" }
             if (it.sourceKind == MountSource.VOLUME) {
                 require(it.sourceId.isEmpty() || it.sourceId.matches(Regex("[A-Za-z0-9-]{1,64}"))) { "无效数据卷 ID" }
                 require(it.sourcePath.isEmpty() && it.kind == MountKind.DIRECTORY) { "旧数据卷是目录；文件请选择映射根来源" }

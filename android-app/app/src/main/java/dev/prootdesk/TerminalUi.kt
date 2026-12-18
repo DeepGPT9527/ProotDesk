@@ -306,6 +306,7 @@ internal fun TerminalUi(engine: Engine, container: ContainerRecord, onDismiss: (
                         when (terminalShortcut(key, field.text)) {
                             TerminalShortcut.SUBMIT -> submitInput()
                             TerminalShortcut.INSERT -> editDraft(insertTerminalSymbol(field, key))
+                            TerminalShortcut.MOVE -> editDraft(moveTerminalCursor(field, key))
                             TerminalShortcut.CONTROL -> sendControl(key)
                         }
                     }
@@ -369,11 +370,34 @@ private fun android.content.Context.terminalStateLabel(state: String?): String =
     null -> getString(R.string.term_none)
     else -> state
 }
-internal enum class TerminalShortcut { SUBMIT, INSERT, CONTROL }
+internal enum class TerminalShortcut { SUBMIT, INSERT, MOVE, CONTROL }
 internal fun terminalShortcut(key: String, draft: String) = when {
     key == "\r" && draft.isNotEmpty() -> TerminalShortcut.SUBMIT
     key == "|" || key == "/" || key == "-" || key == "~" -> TerminalShortcut.INSERT
+    draft.isNotEmpty() && key in cursorKeys -> TerminalShortcut.MOVE
     else -> TerminalShortcut.CONTROL
+}
+
+private val cursorKeys = setOf("\u001b[D", "\u001b[C", "\u001b[H", "\u001b[F")
+
+internal fun moveTerminalCursor(field: TextFieldValue, key: String): TextFieldValue {
+    val selection = field.selection
+    val cursor = when (key) {
+        "\u001b[H" -> 0
+        "\u001b[F" -> field.text.length
+        "\u001b[D", "\u001b[C" -> {
+            val left = key == "\u001b[D"
+            if (!selection.collapsed) {
+                if (left) selection.min else selection.max
+            } else {
+                val chars = java.text.BreakIterator.getCharacterInstance().apply { setText(field.text) }
+                val next = if (left) chars.preceding(selection.start) else chars.following(selection.start)
+                if (next == java.text.BreakIterator.DONE) selection.start else next
+            }
+        }
+        else -> return field
+    }
+    return field.copy(selection = TextRange(cursor), composition = null)
 }
 
 internal fun insertTerminalSymbol(field: TextFieldValue, symbol: String): TextFieldValue {

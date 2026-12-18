@@ -41,7 +41,7 @@
     <string name="home_choose_port">Choose port…</string>
     <string name="home_upgrade">Upgrade from image</string>
     <string name="home_rollback">Roll back to previous container</string>
-    <string name="home_remove">Delete container and keep data sources</string>
+    <string name="home_remove">Delete container</string>
     <string name="home_unknown">Unknown</string>
     <string name="home_create">Create container</string>
     <string name="home_export">Export</string>

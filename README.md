@@ -13,13 +13,13 @@
 </p>
 
 <p align="center">
-  <code>0.0.1</code> · <code>Android 8.0 及以上</code> · <code>ARM64</code> · <code>dev.prootdesk</code>
+  <code>0.0.2</code> · <code>Android 8.0 及以上</code> · <code>ARM64</code> · <code>dev.prootdesk</code>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.1/ProotDesk-0.0.1-final-arm64-release.apk">下载</a></strong> &nbsp;·&nbsp;
-  <a href="https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.1">发行说明</a> &nbsp;·&nbsp;
-  <a href="docs/VALIDATION-0.0.1.md">测试记录</a> &nbsp;·&nbsp;
+  <strong><a href="https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.2/ProotDesk-0.0.2-final-arm64-release.apk">下载</a></strong> &nbsp;·&nbsp;
+  <a href="https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.2">发行说明</a> &nbsp;·&nbsp;
+  <a href="docs/VALIDATION-0.0.2.md">测试记录</a> &nbsp;·&nbsp;
   <a href="https://github.com/DeepGPT9527/ProotDesk/issues">反馈问题</a>
 </p>
 
@@ -47,6 +47,8 @@
   Docker daemon / API、Dockerfile 构建、Compose、开机自启、CPU 或内存限额。后台运行受系统限制。
 
 ## 备份与升级
+
+停止容器及共享数据的其他容器，在「更多」中选择「备份容器和数据」。在容器页选择「恢复」，输入新名称。备份未加密，请妥善保存。[操作和限制](docs/CONTAINER-BACKUP.md)
 
 > **卸载应用或清除应用数据会删除全部私有数据；**<br>
 > 镜像导出只是根文件系统的扁平快照，不含可写层、数据卷和映射内容。

@@ -31,6 +31,8 @@ class EngineFilesTest {
     private val processes = CopyOnWriteArrayList<P>()
     private val main = CopyOnWriteArrayList<P>()
     private var blocked: P? = null
+    private var skippedNonUtf8: Int? = null
+    private var duplicateListingPath = false
     private val entered = CountDownLatch(1)
     private var digest = "sha256:" + "a".repeat(64)
     private class C(private val home: File, private val cache: File, native: File) : ContextWrapper(null) {
@@ -87,6 +89,8 @@ class EngineFilesTest {
                         entries.put(JSONObject().put("name", name).put("path", path).put("kind", if (file.isDirectory) "directory" else "file").put("size", if (file.isFile) file.length() else 0)
                             .put("mode", "0644").put("modifiedMs", file.lastModified()).put("mounted", mounts.any { path == it.getString("target") || path.startsWith(it.getString("target") + "/") }))
                     }
+                    skippedNonUtf8?.let { result.put("skippedNonUtf8", it) }
+                    if (duplicateListingPath) entries.put(1, entries.getJSONObject(0))
                     result.put("entries", entries).put("total", sorted.size).put("nextOffset", if (offset + entries.length() < sorted.size) offset + entries.length() else JSONObject.NULL)
                 }
                 "read" -> {
@@ -133,6 +137,23 @@ class EngineFilesTest {
         assertEquals(9L, data.size); assertEquals(hash("root file".toByteArray()), data.sha256)
         val binary = engine.readContainerFile(id, "/binary"); assertNull(binary.text); assertArrayEquals(byteArrayOf(-1, -2, 0), Base64.getDecoder().decode(binary.dataBase64))
         assertTrue(File(home, "transfers").listFiles().orEmpty().isEmpty())
+    }
+    @Test fun listingReportsSkippedNamesSeparatelyFromPageSizeAndDefaultsToZero() = runBlocking {
+        val first = engine.listContainerFiles(id, limit = 1)
+        assertEquals(0, first.skippedNonUtf8)
+        skippedNonUtf8 = 3
+        val second = engine.listContainerFiles(id, offset = first.nextOffset!!, limit = 1)
+        assertEquals(3, second.skippedNonUtf8)
+        assertEquals(first.total, second.total)
+        assertEquals(1, second.entries.size)
+    }
+    @Test fun duplicatePathsInOneListingPageFailBeforeReachingTheUi() = runBlocking {
+        duplicateListingPath = true
+        val failure = runCatching { engine.listContainerFiles(id) }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals("文件列表包含重复路径", failure?.message)
+        duplicateListingPath = false
+        assertTrue(engine.listContainerFiles(id).entries.size > 1)
     }
     @Test fun fileMountAndDirectoryVolumeNamespaceModifySourcesNotHiddenRootfsAndDoNotRestart() = runBlocking {
         engine.createMappingSource("config", MountKind.FILE); File(engine.mappingRootPath, "config").writeText("mapped config")

@@ -45,4 +45,24 @@ class PullCompletionTrackerTest {
         assertNull(completedPullImage(task("task-id"), listOf(duplicate, wrongDigest)))
         assertNull(completedPullImage(task("task-id"), emptyList()))
     }
+
+    @Test fun neverSwitchesSelectedImageWhenInventoryOrCompletedTasksChange() {
+        val picked = ImageRecord("picked", "alpine:latest", "sha256:abc")
+        val other = picked.copy(id = "other")
+        val tasks = listOf(task(other.id), task(picked.id))
+        assertEquals(picked, selectedCompletedImage(picked.id, tasks, listOf(other, picked)))
+        assertNull(selectedCompletedImage(picked.id, tasks, listOf(other)))
+        assertNull(selectedCompletedImage(picked.id, tasks, listOf(picked.copy(digest = "changed"))))
+        assertNull(selectedCompletedImage(picked.id, listOf(task(picked.id, PullState.RUNNING)), listOf(picked)))
+        assertNull(selectedCompletedImage(null, tasks, listOf(other)))
+    }
+
+    @Test fun uiCrashSummaryOmitsExceptionDetailsAndKeepsEditorFrame() {
+        val error = IllegalStateException("private command and token")
+        error.stackTrace = Array(8) { StackTraceElement("android.Framework", "draw", null, it) } +
+            StackTraceElement("dev.prootdesk.ConfigurationEditorKt", "ConfigurationEditor", null, 240)
+        val summary = uiCrashSummary(error)
+        assertFalse(summary.contains("private"))
+        assertTrue(summary.contains("ConfigurationEditor:240"))
+    }
 }

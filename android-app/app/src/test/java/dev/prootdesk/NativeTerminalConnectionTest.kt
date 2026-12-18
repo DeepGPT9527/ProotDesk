@@ -1,5 +1,7 @@
 package dev.prootdesk
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import java.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -10,6 +12,31 @@ class NativeTerminalConnectionTest {
     private class NativeTerminalUiStateTestFixture { val connections = mutableMapOf<String, NativeTerminalConnection>() }
     private fun output(seq: Long, text: String, trimmed: Boolean = false, closed: Boolean = false) =
         TerminalOutput(seq, Base64.getEncoder().encodeToString(text.toByteArray()), trimmed, closed)
+    @Test fun cursorShortcutsEditLocalDraftAndReachPtyOnlyWhenEmpty() {
+        val text = "中😀a"
+        val left = "\u001b[D"
+        val right = "\u001b[C"
+        val home = "\u001b[H"
+        val end = "\u001b[F"
+        for (key in listOf(left, right, home, end)) {
+            assertEquals(TerminalShortcut.MOVE, terminalShortcut(key, text))
+            assertEquals(TerminalShortcut.CONTROL, terminalShortcut(key, ""))
+        }
+        fun cursor(key: String, start: Int, finish: Int = start): Int {
+            val moved = moveTerminalCursor(TextFieldValue(text, TextRange(start, finish)), key)
+            assertEquals(text, moved.text)
+            assertTrue(moved.selection.collapsed)
+            return moved.selection.start
+        }
+        assertEquals(1, cursor(left, 3))
+        assertEquals(3, cursor(right, 1))
+        assertEquals(1, cursor(left, 3, 1))
+        assertEquals(3, cursor(right, 3, 1))
+        assertEquals(0, cursor(left, 0))
+        assertEquals(4, cursor(right, 4))
+        assertEquals(0, cursor(home, 3))
+        assertEquals(4, cursor(end, 1))
+    }
     @Test fun confirmedLineAndEnterResumeFollowButOtherKeysDoNot() {
         val paused = TerminalFollow().manual(false, 5)
         assertFalse(paused.enabled)

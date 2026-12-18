@@ -116,6 +116,8 @@ internal fun McpQuickControls(engine: Engine, onConfigure: () -> Unit, onError: 
     }
 }
 
+internal fun mcpLocalEndpoint(port: Int) = "http://127.0.0.1:$port/mcp"
+
 /** Saved preferences never substitute for a real listener, including after a failed operation. */
 internal fun mcpTopBarLabel(running: Boolean, cleaning: Boolean, requested: Boolean?, failed: Boolean): Int = when {
     cleaning -> when {
@@ -267,6 +269,16 @@ fun McpSettings(engine: Engine, onError: (String) -> Unit) {
                         Text(context.getString(McpUiState.serviceLabel(running, cleaning)), color = colors.text, style = MaterialTheme.typography.titleMedium)
                         Text(context.getString(if (settings.lan) R.string.mcp_lan_address else R.string.mcp_local_address, settings.port.toString()), color = colors.textSecondary, style = Ds.mono)
                     }
+                    DsIconButton(DsIcons.Copy, context.getString(R.string.mcp_copy_address), {
+                        val message = try {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("MCP URL", mcpLocalEndpoint(settings.port)))
+                            if (settings.lan) R.string.mcp_copied_address_lan else R.string.mcp_copied_address
+                        } catch (_: RuntimeException) {
+                            R.string.mcp_copy_address_failed
+                        }
+                        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                    })
                     HelpButton(context.getString(R.string.mcp_service), context.getString(R.string.mcp_service_hint))
                 }
                 ProgressLine(busy)

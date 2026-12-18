@@ -92,7 +92,7 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
                 if (request.copyInitial) core(listOf("volume-init", sourceObject.canonicalPath, target, dest.canonicalPath))
                 else check(dest.mkdir()) { "无法创建新卷" }
                 require(Files.isDirectory(dest.toPath(), LinkOption.NOFOLLOW_LINKS)) { "数据卷初始化未完成" }
-                atomicJson(definition(id), JSONObject().put("id", id).put("name", "$owner:$target").put("createdAt", System.currentTimeMillis()))
+                atomicJson(definition(id), JSONObject().put("id", id).put("name", request.volumeName.trim().ifBlank { "$owner:$target" }).put("createdAt", System.currentTimeMillis()))
                 result.add(VolumeMount(id, target))
             }
             return PreparedMounts(result, created)
@@ -124,9 +124,15 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
         checkRoots()
         require(Files.isDirectory(containers.toPath(), LinkOption.NOFOLLOW_LINKS)) { "容器目录不是安全真实目录，无法审核引用" }
         val entries = containers.listFiles() ?: error("容器目录无法列举，拒绝当作无引用")
-        return entries.filter { !it.name.startsWith(".") }.flatMap { dir ->
+        return entries.filter { !it.name.startsWith(".") || it.name.startsWith(".creating-") }.flatMap { dir ->
             require(Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) { "容器对象不是非链接目录，无法审核引用" }
-            validateId(dir.name)
+            // A completed stage can be recovered after restart and still owns its mounts.
+            val staged = dir.name.startsWith(".creating-")
+            if (staged && Files.notExists(File(dir, "meta.json").toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                return@flatMap emptyList()
+            }
+            val id = dir.name.removePrefix(".creating-")
+            validateId(id)
             listOf("meta.json", "meta.prev.json").flatMap { name ->
                 val file = File(dir, name)
                 val attrs = try { Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }
@@ -135,7 +141,7 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
                     require(attrs.isRegularFile) { "容器元数据必须是 NOFOLLOW 普通文件" }
                     val j = JSONObject(file.readText()); val version = schema(j)
                     require(version < 2 || !j.isNull("mounts")) { "挂载记录不完整，删除审计不假定历史 /data" }
-                    readMounts(j, dir.name).map { Reference(dir.name, name == "meta.prev.json", it) }
+                    readMounts(j, id).map { Reference(id, name == "meta.prev.json", it) }
                 }
             }
         }

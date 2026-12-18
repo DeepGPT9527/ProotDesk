@@ -2,7 +2,15 @@ name: Build and test
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -21,15 +29,11 @@ jobs:
           fetch-depth: 0
       - name: Check for README-only changes
         id: changes
-        if: github.ref_type != 'tag'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          # Compare the entire branch to main, even on the first push.
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != refs/heads/main ]]; then
-            BASE=refs/remotes/origin/main
-          fi
           if git diff --quiet "$BASE" HEAD -- . ':(exclude)README.md' ':(exclude)README.en.md' &&
              [[ -n "$(git diff --name-only "$BASE" HEAD -- README.md README.en.md)" ]]; then
             test -s README.md

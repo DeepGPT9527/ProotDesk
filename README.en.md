@@ -40,6 +40,8 @@ Cmd is an argument array appended to the image's fixed Entrypoint. A blank value
 
 ## Backup and upgrades
 
+Stop the container and any other containers writing to the same data. Use the container menu to back up its writable filesystem, configuration and mounted data. Select Restore on the Containers page and enter a new name. The restored container starts in the stopped state with separate copies of its data. Keep the unencrypted archive private.
+
 **An exported image is a flattened snapshot of the image root filesystem.** It omits writable container changes and mounted data. Original registry layers and digests are not preserved. Uninstalling or clearing app data removes private storage.
 
 - **Back up first.** Mount the application's actual data paths using named volumes or app-managed mappings. Workdir does not determine persistence. Applications may use paths other than `/data`. Stop writes, use application-specific database exports and keep a verified copy of important files and configuration outside ProotDesk. [Files](docs/FILES.md)

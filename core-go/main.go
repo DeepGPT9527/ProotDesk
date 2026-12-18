@@ -60,9 +60,15 @@ func main() {
 	}
 	var err error
 	if len(os.Args) < 3 {
-		err = errors.New("usage: core pull <ref> <imageDir> | image-import <archive> <destObject> [reference] | image-export <object> <newArchive> [docker|oci] | metadata-refresh <imageDir> | clone <imageDir> <containerDir> | volume-init <objectDir> <guestPath> <volumeDir> | mount-init <objectDir> <guestPath> <newHostPath> <file|directory> | copy-path <source> <newDest> | verify <rootfs>")
+		err = errors.New("usage: core container-backup <manifest> <output> | container-restore <archive> <newTarget> | pull <ref> <imageDir> | image-import <archive> <destObject> [reference] | image-export <object> <newArchive> [docker|oci] | metadata-refresh <imageDir> | clone <imageDir> <containerDir> | volume-init <objectDir> <guestPath> <volumeDir> | mount-init <objectDir> <guestPath> <newHostPath> <file|directory> | copy-path <source> <newDest> | verify <rootfs>")
 	} else {
 		switch os.Args[1] {
+		case "container-restore":
+			if len(os.Args) != 4 {
+				err = errors.New("container-restore archive newTarget")
+			} else {
+				err = containerRestore(os.Args[2], os.Args[3])
+			}
 		case "container-backup":
 			if len(os.Args) != 4 {
 				err = errors.New("container-backup manifest output")

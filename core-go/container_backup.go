@@ -3,10 +3,14 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func containerBackup(manifest, target string) (err error) {
@@ -29,7 +33,7 @@ func containerBackup(manifest, target string) (err error) {
 			err = e
 		}
 	}()
-	gz := gzip.NewWriter(f)
+	gz := gzip.NewWriter(&backupWriter{f, fsMaxExport})
 	defer func() {
 		if e := gz.Close(); err == nil {
 			err = e
@@ -41,40 +45,34 @@ func containerBackup(manifest, target string) (err error) {
 			err = e
 		}
 	}()
+	var budget backupBudget
 	add := func(src, prefix string) error {
-		return filepath.Walk(src, func(p string, st os.FileInfo, e error) error {
-			if e != nil {
-				return e
-			}
-			rel, e := filepath.Rel(src, p)
-			if e != nil {
-				return e
-			}
-			link := ""
-			if st.Mode()&os.ModeSymlink != 0 {
-				link, e = os.Readlink(p)
-				if e != nil {
-					return e
+		return walkNoFollow(src, transferLimits{backupPayload, backupEntries, maxObjectDepth}, func(e sourceEntry) error {
+			h := &tar.Header{Name: filepath.Join(prefix, e.rel), Mode: int64(e.stat.Mode & 0777), ModTime: time.Unix(e.stat.Mtim.Sec, 0)}
+			switch e.stat.Mode & unix.S_IFMT {
+			case unix.S_IFDIR:
+				h.Typeflag = tar.TypeDir
+			case unix.S_IFREG:
+				h.Typeflag = tar.TypeReg
+				h.Size = e.stat.Size
+			case unix.S_IFLNK:
+				link, err := e.readlink()
+				if err != nil {
+					return err
 				}
+				h.Typeflag = tar.TypeSymlink
+				h.Linkname = link
 			}
-			h, e := tar.FileInfoHeader(st, link)
-			if e != nil {
-				return e
+			if err := budget.admit(h); err != nil {
+				return err
 			}
-			h.Name = filepath.Join(prefix, rel)
-			if e = tw.WriteHeader(h); e != nil {
-				return e
+			if err := tw.WriteHeader(h); err != nil {
+				return err
 			}
-			if !st.Mode().IsRegular() {
-				return nil
+			if h.Typeflag == tar.TypeReg {
+				return copyEntryBytes(e, tw)
 			}
-			r, e := os.Open(p)
-			if e != nil {
-				return e
-			}
-			defer r.Close()
-			_, e = io.CopyN(tw, r, st.Size())
-			return e
+			return nil
 		})
 	}
 	for _, name := range []string{"meta.json", "config.json", "rootfs"} {
@@ -88,4 +86,18 @@ func containerBackup(manifest, target string) (err error) {
 		}
 	}
 	return nil
+}
+
+type backupWriter struct {
+	dst       io.Writer
+	remaining int64
+}
+
+func (w *backupWriter) Write(p []byte) (int, error) {
+	if int64(len(p)) > w.remaining {
+		return 0, errors.New("compressed backup exceeds 10 GiB")
+	}
+	n, e := w.dst.Write(p)
+	w.remaining -= int64(n)
+	return n, e
 }

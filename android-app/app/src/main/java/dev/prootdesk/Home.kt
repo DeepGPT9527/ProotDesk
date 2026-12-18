@@ -1,7 +1,5 @@
 package dev.prootdesk
 
-import kotlinx.coroutines.launch
-
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.clickable
@@ -24,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
@@ -126,39 +125,7 @@ internal fun HomePane(
     onPull: () -> Unit, onImport: () -> Unit, onNewContainer: () -> Unit,
 ) {
     // Running containers first; name and ID keep each group stable across inventory refreshes.
-    var backupId by rememberSaveable { mutableStateOf<String?>(null) }
-    var backupPrompt by remember { mutableStateOf<ContainerRecord?>(null) }
-    var backingUp by remember { mutableStateOf(false) }
-    val backupScope = androidx.compose.runtime.rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val destination = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/gzip")
-    ) { uri ->
-        val id = backupId
-        backupId = null
-        if (uri != null && id != null) {
-            backingUp = true
-            backupScope.launch {
-                try {
-                    engine.backupContainer(id, uri)
-                    android.widget.Toast.makeText(context, "容器及数据备份完成", android.widget.Toast.LENGTH_LONG).show()
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    onError("备份失败。请停止共享数据的容器，确认空间与写入权限，删除不完整的归档。")
-                } finally { backingUp = false }
-            }
-        }
-    }
-    backupPrompt?.let { record ->
-        dev.prootdesk.ui.ConfirmDialog("备份容器和数据？",
-            "请先停止该容器和使用相同数据的容器。归档包含根文件系统、配置、数据卷和映射文件，可能含敏感数据，未加密。压缩包上限 10 GiB，完成前请留在此页。",
-            "选择保存位置", {
-                backupPrompt = null
-                backupId = record.id
-                try { destination.launch("ProotDesk-" + record.id + ".tar.gz") }
-                catch (e: Exception) { backupId = null; onError("无法选择备份位置") }
-            }, { backupPrompt = null }, subtitle = record.name)
-    }
+    val context = LocalContext.current
     @Suppress("NAME_SHADOWING") val containers = remember(containers) { sortHomeContainers(containers) }
     val appContext = context.applicationContext
     var imageSort by rememberSaveable {
@@ -170,6 +137,11 @@ internal fun HomePane(
     var imageQuery by rememberSaveable { mutableStateOf("") }
     var containerFilter by rememberSaveable { mutableStateOf(HomeContainerFilter.ALL) }
     var imageFilter by rememberSaveable { mutableStateOf(HomeImageFilter.ALL) }
+    val transfers = rememberContainerTransfers(engine, containers, onError) { id ->
+        containerFilter = HomeContainerFilter.ALL
+        containerQuery = ""
+        onSelectContainer(id)
+    }
     val containerListState = rememberLazyListState()
     val imageListState = rememberLazyListState()
     val usedImageIds = remember(containers) { containers.mapTo(mutableSetOf()) { it.imageId } }
@@ -222,18 +194,25 @@ internal fun HomePane(
                     }
                 }
             } else {
-                if (containers.isNotEmpty() || containerQuery.isNotBlank() || containerFilter != HomeContainerFilter.ALL) {
+                if (containers.isNotEmpty() || upgrades.isNotEmpty() || containerQuery.isNotBlank() || containerFilter != HomeContainerFilter.ALL) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = Ds.gutter, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ContainerStatusMenu(containerFilter) { containerFilter = it }
                         CompactSearch(containerQuery, { containerQuery = it }, stringResource(R.string.home_search_containers), Modifier.weight(1f))
                     }
-                    Box(Modifier.padding(horizontal = Ds.gutter, vertical = 3.dp)) { FleetSummary(containers) }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Ds.gutter), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { FleetSummary(containers) }
+                        DsButton(stringResource(R.string.restore_action), transfers.restore, kind = ButtonKind.Ghost, icon = DsIcons.History, compact = true)
+                    }
                 }
                 if (containers.isEmpty() && upgrades.isEmpty() && containerQuery.isBlank() && containerFilter == HomeContainerFilter.ALL) EmptyState(DsIcons.Box, stringResource(R.string.home_empty_containers),
-                    if (images.isEmpty()) stringResource(R.string.home_empty_containers_help) else androidx.compose.ui.res.pluralStringResource(R.plurals.home_available, images.size, images.size)) {
-                    if (images.isEmpty()) DsButton(stringResource(R.string.home_pull), onPull, icon = DsIcons.Download)
-                    else DsButton(stringResource(R.string.home_new_container), onNewContainer, icon = DsIcons.Plus)
+                    if (images.isEmpty()) stringResource(R.string.home_empty_containers_help) else androidx.compose.ui.res.pluralStringResource(R.plurals.home_available, images.size, images.size),
+                    modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (images.isEmpty()) DsButton(stringResource(R.string.home_pull), onPull, icon = DsIcons.Download)
+                        else DsButton(stringResource(R.string.home_new_container), onNewContainer, icon = DsIcons.Plus)
+                        DsButton(stringResource(R.string.restore_title), transfers.restore, kind = ButtonKind.Outline, icon = DsIcons.History)
+                    }
                 } else LazyColumn(state = containerListState, modifier = Modifier.fillMaxSize(), contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (filteredContainers.isEmpty() && (containerQuery.isNotBlank() || containerFilter != HomeContainerFilter.ALL)) item(key = "container-search-empty") {
                         EmptyState(DsIcons.Search, stringResource(R.string.home_no_container_match), stringResource(R.string.home_container_match_help))
@@ -242,7 +221,7 @@ internal fun HomePane(
                         UpgradeTaskCard(task, onLogs = { onUpgradeLogs(task) }, onSelect = onSelectContainer, onDelete = { onDeleteUpgrade(task) })
                     }
                     items(filteredContainers, key = { it.id }) { c ->
-                        ContainerCard(engine, c, onBackup = { if (backingUp) onError("备份进行中") else if (c.state == Status.RUNNING) onError("请先停止容器再备份") else backupPrompt = c }, highlighted = c.id == selected, onError = onError, onPower = { onPower(c) }, onRestart = { onRestart(c) },
+                        ContainerCard(engine, c, onBackup = { transfers.backup(c) }, highlighted = c.id == selected, onError = onError, onPower = { onPower(c) }, onRestart = { onRestart(c) },
                             onTerminal = { onTerminal(c) }, onFiles = { onFiles(c) }, onEdit = { onEdit(c) }, onLogs = { onContainerLogs(c) },
                             onUpgrade = { onUpgrade(c) }, onRollback = { onRollback(c) }, onDelete = { onDeleteContainer(c) })
                     }
@@ -386,7 +365,7 @@ private fun ContainerCard(
                     DsMenuItem(stringResource(R.string.home_restart), { menu = false; onRestart() }, icon = DsIcons.RotateCw, enabled = running)
                     DsMenuItem(stringResource(R.string.home_edit), { menu = false; onEdit() }, icon = DsIcons.Pencil, enabled = !moving)
                     DsMenuItem(stringResource(R.string.home_choose_port), { menu = false; opener.request(true) }, icon = DsIcons.Plug, enabled = opener.running && !opener.opening)
-                    DsMenuItem("备份容器和数据", { menu = false; onBackup() }, icon = DsIcons.Database, enabled = !moving)
+                    DsMenuItem(stringResource(R.string.backup_action), { menu = false; onBackup() }, icon = DsIcons.Database, enabled = !moving)
                     DsMenuItem(stringResource(R.string.home_upgrade), { menu = false; onUpgrade() }, icon = DsIcons.CircleArrowUp, enabled = c.supersededById == null && !moving)
                     if (c.upgradeFromId != null) DsMenuItem(stringResource(R.string.home_rollback), { menu = false; onRollback() }, icon = DsIcons.Undo2)
                     DsMenuItem(stringResource(R.string.home_remove), { menu = false; onDelete() }, icon = DsIcons.Trash2, danger = true)

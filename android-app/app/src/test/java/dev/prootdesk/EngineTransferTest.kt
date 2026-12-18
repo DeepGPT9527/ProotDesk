@@ -58,6 +58,21 @@ class EngineTransferTest {
     private fun launch(pb: ProcessBuilder): Process {
         builders.add(pb); val a = pb.command()
         return when (a[1]) {
+            "container-restore" -> {
+                val root = File(a[3])
+                image(root, "alpine:latest")
+                File(root, "mounts/0").mkdirs()
+                File(root, "mounts/0/item").writeText("snapshot")
+                File(root, "mounts/1").mkdirs()
+                File(root, "mounts/1/item").writeText("snapshot")
+                File(root, "mounts/2").writeText("single")
+                val mounts = listOf(VolumeMount("old", "/data"), VolumeMount("old", "/alias"),
+                    VolumeMount("", "/settings", MountSource.WORKSPACE, "original", MountKind.FILE))
+                File(root, "meta.json").writeText(JSONObject().put("name", "before").put("imageId", "original")
+                    .put("mounts", org.json.JSONArray(mounts.map { it.json() })).put("exitCode", 255)
+                    .put("defaultOpenPort", "80/tcp").put("supersededById", "stale").toString())
+                P(0)
+            }
             "pull" -> { image(File(a[3]), a[2]); P(0) }
             "clone" -> { copyFixture(File(a[2]), File(a[3])); P(0) }
             "copy-path" -> { assertEquals(File(a[2]).canonicalPath, a[2]); assertEquals(File(a[3]).canonicalPath, a[3]); copyFixture(File(a[2]), File(a[3])); P(0) }
@@ -80,6 +95,40 @@ class EngineTransferTest {
         engine.uriInput = { ByteArrayInputStream(imageBytes) }
     }
     @After fun cleanup() = runBlocking { all.forEach { it.finish(137) }; engine.shutdown() }
+    @Test fun restoresStoppedContainerWithIndependentDataAndSharedAliases() = runBlocking {
+        File(home, "mapping-root/original").writeText("unchanged")
+        val stages = mutableListOf<String>()
+        val id = engine.restoreContainer(uri, "copy") { stages.add(it) }
+        assertEquals(listOf("read", "unpack", "publish"), stages)
+        val record = engine.containers.value.single()
+        assertEquals(id, record.id)
+        assertEquals("copy", record.name)
+        assertEquals(Status.STOPPED, record.state)
+        assertEquals("80/tcp", record.defaultOpenPort)
+        assertNull(record.supersededById)
+        assertNull(record.exitCode)
+        val mounts = engine.configuredMounts(id)
+        assertEquals(mounts[0].sourceId, mounts[1].sourceId)
+        assertNotEquals("old", mounts[0].sourceId)
+        assertEquals("snapshot", File(home, "volumes/${mounts[0].sourceId}/item").readText())
+        assertEquals("single", File(home, "mapping-root/${mounts[2].sourcePath}").readText())
+        assertEquals("unchanged", File(home, "mapping-root/original").readText())
+        assertEquals("image default config", File(home, "containers/$id/rootfs/etc/config").readText())
+        assertTrue(engine.images.value.isEmpty())
+        assertTrue(runCatching { engine.restoreContainer(uri, "copy") }.isFailure)
+        assertTrue(File(home, "transfers").list()!!.isEmpty())
+    }
+
+    @Test fun cancelledRestoreLeavesNoContainerOrData() = runBlocking {
+        try {
+            engine.restoreContainer(uri, "cancel") { if (it == "publish") throw CancellationException("cancel") }
+            fail()
+        } catch (_: CancellationException) {}
+        for (path in listOf("containers", "transfers", "volumes", "mapping-root")) {
+            assertTrue(File(home, path).list()!!.isEmpty())
+        }
+    }
+
     @Test fun restartPublishesOnlyCompleteMatchingPendingImports() = runBlocking {
         val pending = File(home, "image-import-pending")
         listOf("complete", "incomplete", "mismatch", "absent").forEach { id ->

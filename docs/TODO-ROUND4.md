@@ -10,3 +10,8 @@
 ## 备份格式
 
 停止容器和共享同一数据的其他容器，进入更多 → 备份容器和数据。保持页面打开，预留足够临时空间。文件为未加密 tar.gz，压缩包上限 10 GiB。配置中可能有敏感值，谨慎保管。核心命令为 container-backup manifest output。归档包含 meta.json、config.json、rootfs 和 mounts/N。N 为当前挂载数组从零开始的序号。映射目录会完整导出。暂不支持从此归档直接导入镜像。
+
+## 第五轮复测
+
+- [ ] P0 用户复测 Debian 正常、Alpine 闪退。MCP 日志确认 ForegroundServiceDidNotStartInTimeException。第五轮已调整启动、停止顺序。分别在 MCP 开启和关闭时重复拉取 Alpine 后立即点击创建，观察至少 30 秒。再测快速取消、连续创建、切至后台、返回前台及最后一个任务结束后通知退出。如仍异常，采集 AndroidRuntime 和 ActivityManager 日志核实主线程阻塞及系统调度。
+- MCP 当前 56 个工具均可见。上一轮四个拒绝结果来自 acknowledged=false，四项真实写入仍待隔离验证。

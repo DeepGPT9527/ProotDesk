@@ -337,6 +337,18 @@ class EngineLifecycleTest {
         assertEquals(launches, builders.size)
     }
 
+    @Test fun previousSettingsPreviewLeavesCurrentMetadataUntouched() = runBlocking {
+        val id = container()
+        val before = engine.editable(id).toString()
+        val backup = File(home, "containers/$id/meta.prev.json")
+        val old = engine.editable(id).put("name", "previous")
+        backup.writeText(old.toString())
+        assertEquals("previous", engine.previousLaunchSettings(id).getString("name"))
+        backup.writeText(old.put("imageId", "other").toString())
+        assertTrue(runCatching { engine.previousLaunchSettings(id) }.isFailure)
+        assertEquals(before, engine.editable(id).toString())
+    }
+
     @Test fun legacyMissingMetadataPreservesUnknownReferencesUntilRecheck() = runBlocking {
         val id = container()
         val dir = File(home, "containers/$id")

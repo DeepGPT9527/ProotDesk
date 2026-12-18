@@ -2113,6 +2113,17 @@ class Engine internal constructor(
         withFileNamespace(id, true) { namespace, manifest -> fsOperation(namespace, manifest, "delete", listOf(namespace.requireMutation(path), recursive.toString())) }
     }
 
+    internal fun previousLaunchSettings(id: String): JSONObject {
+        val current = meta(id)
+        val file = File(dir(id), "meta.prev.json")
+        check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS))
+        val previous = JSONObject(file.readText())
+        check(previous.getString("imageId") == current.getString("imageId"))
+        previous.getJSONObject("env")
+        previous.getString("name")
+        return previous
+    }
+
     fun editable(id: String): JSONObject = meta(id)
     fun logs(id: String): String { val f = File(dir(id), "container.log"); return synchronized(f.path.intern()) { if (f.exists()) f.readText().takeLast(32768) else "暂无日志" } }
     suspend fun exec(id: String, command: List<String>): String = withContext(Dispatchers.IO) {

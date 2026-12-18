@@ -343,8 +343,8 @@ private fun ContainerCard(
     val moving = c.state == Status.STARTING || c.state == Status.STOPPING
     val powerEnabled = (c.state == Status.STOPPED || c.state == Status.ERROR || running) && (c.supersededById == null || running)
     Panel(tone = when { c.state == Status.ERROR -> Tone.Danger; highlighted -> Tone.Accent; else -> null }, padding = PaddingValues(0.dp)) {
-        Row(Modifier.padding(start = 12.dp, top = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+        Row(Modifier.padding(start = 12.dp, top = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(c.name, Modifier.weight(1f, fill = false), color = colors.text, style = Ds.monoTitle,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -363,7 +363,7 @@ private fun ContainerCard(
                 onClick = onPower, enabled = powerEnabled,
             )
         }
-        Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (c.ports.isEmpty()) Tag(stringResource(R.string.home_no_ports), icon = DsIcons.Plug) else c.ports.forEach { PortJack(it) }
                 if (c.mounts.isNotEmpty()) Tag(androidx.compose.ui.res.pluralStringResource(R.plurals.home_mounts, c.mounts.size, c.mounts.size), icon = DsIcons.HardDrive)

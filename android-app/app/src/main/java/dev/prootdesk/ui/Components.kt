@@ -329,7 +329,7 @@ fun QuickAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier:
     val colors = Ds.colors
     val ink = if (enabled) colors.text else colors.textMuted.copy(alpha = 0.5f)
     Row(
-        modifier.heightIn(min = 44.dp).clip(Ds.controlShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        modifier.heightIn(min = 38.dp).clip(Ds.controlShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
     ) {

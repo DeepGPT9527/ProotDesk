@@ -6,6 +6,7 @@ android {
  namespace = "dev.prootdesk"
  compileSdk = 34
  defaultConfig { applicationId = "dev.prootdesk"; minSdk = 26; targetSdk = 34; versionCode = 19; versionName = "0.0.1"; ndk { abiFilters += "arm64-v8a" } }
+ buildTypes { getByName("debug") { applicationIdSuffix = ".beta" } }
  buildFeatures { compose = true; buildConfig = true }
  composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

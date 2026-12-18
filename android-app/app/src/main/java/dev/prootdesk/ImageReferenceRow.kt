@@ -33,7 +33,7 @@ internal fun copyImageReference(reference: String, write: (String) -> Unit): Res
 /** Non-overlapping text and copy control. Short text keeps the control immediately alongside it. */
 @Composable
 internal fun ImageReferenceRow(reference: String, modifier: Modifier = Modifier, leadingIcon: Boolean = false,
-    compact: Boolean = false) {
+    compact: Boolean = false, dense: Boolean = false) {
     val context = LocalContext.current
     val colors = Ds.colors
     var copied by remember(reference) { mutableStateOf(false) }
@@ -53,7 +53,7 @@ internal fun ImageReferenceRow(reference: String, modifier: Modifier = Modifier,
             }
             copied = result.isSuccess
             if (result.isFailure) Toast.makeText(context, context.getString(R.string.home_ref_copy_failed), Toast.LENGTH_SHORT).show()
-        }, modifier = Modifier.size(40.dp)) {
+        }, modifier = Modifier.size(40.dp, if (dense) 26.dp else 40.dp)) {
             Icon(if (copied) DsIcons.Check else DsIcons.Copy,
                 if (copied) context.getString(R.string.home_ref_copied) else context.getString(R.string.home_ref_copy), Modifier.size(18.dp),
                 tint = if (copied) colors.ok else colors.textMuted)

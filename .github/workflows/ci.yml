@@ -26,22 +26,42 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check for README-only changes
+        id: changes
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE" HEAD -- . ':(exclude)README.md' ':(exclude)README.en.md' &&
+             [[ -n "$(git diff --name-only "$BASE" HEAD -- README.md README.en.md)" ]]; then
+            test -s README.md
+            test -s README.en.md
+            git diff --check "$BASE" HEAD -- README.md README.en.md
+            echo 'readme_only=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@v5
+        if: steps.changes.outputs.readme_only != 'true'
         with:
           go-version: '1.26.8'
           cache-dependency-path: core-go/go.sum
       - uses: actions/setup-java@v4
+        if: steps.changes.outputs.readme_only != 'true'
         with:
           distribution: temurin
           java-version: '17'
       - uses: actions/setup-node@v4
+        if: steps.changes.outputs.readme_only != 'true'
         with:
           node-version: '22'
       - name: Check bundled runtime and upstream sources
+        if: steps.changes.outputs.readme_only != 'true'
         run: |
           python3 scripts/fetch_runtime.py --check
           python3 scripts/bundle_sources.py --check
       - name: Test Go and rebuild ARM64 core
+        if: steps.changes.outputs.readme_only != 'true'
         working-directory: core-go
         run: |
           go mod verify
@@ -49,15 +69,19 @@ jobs:
           go test -mod=readonly -race -count=1 ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o ../android-app/app/src/main/jniLibs/arm64-v8a/libcore.so .
       - name: Test terminal assets
+        if: steps.changes.outputs.readme_only != 'true'
         run: node --test android-app/app/src/test/js/terminal.test.cjs
       - name: Install Android SDK components
+        if: steps.changes.outputs.readme_only != 'true'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0'
           echo "$ANDROID_HOME/build-tools/34.0.0" >> "$GITHUB_PATH"
       - name: Run Android tests and build unsigned release APK
+        if: steps.changes.outputs.readme_only != 'true'
         working-directory: android-app
         run: ./gradlew --no-daemon --console=plain :app:testDebugUnitTest :app:assembleRelease
       - name: Validate APK and release inputs without packaging
+        if: steps.changes.outputs.readme_only != 'true'
         run: python3 scripts/package_release.py --unsigned --check --ci
       - name: Validate the release tag and main commit
         id: release

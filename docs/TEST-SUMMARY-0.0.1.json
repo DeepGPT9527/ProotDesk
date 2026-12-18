@@ -5,8 +5,8 @@
   "signing": "local unsigned build, GitHub release signed with PKCS12",
   "debuggable": false,
   "jvm": {
-    "suites": 53,
-    "passed": 1035,
+    "suites": 58,
+    "passed": 1069,
     "failed": 0,
     "skipped": 0
   },

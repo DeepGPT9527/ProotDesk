@@ -1077,7 +1077,7 @@ class Engine internal constructor(
                         val plan = volumeStore.UpgradeCopies(id, containerRoot, suffix); copies = plan
                         runtimeMountMutex.withLock { plan.preflight(::isContainerActive) }
                         dataTouched = true
-                        plan.copy { inventory.withLock { refresh() } }
+                        plan.copy(File(dir(candidateId), "rootfs")) { inventory.withLock { refresh() } }
                         check(plan.complete) { "数据副本未完成" }; dataPrepared = true
                         next.put("mounts", volumeStore.json(plan.candidateMounts())).put("upgradeDataReady", true).put("upgradeBackupSuffix", suffix)
                         save(File(dir(candidateId), "meta.json"), next)
@@ -1194,8 +1194,10 @@ class Engine internal constructor(
         val cwd = RuntimeRules.workdir(c.optString("workingDir"), m.optString("workdir"))
         val runtime = File(home, "runtime/$id").apply { mkdirs() }
         val dns = File(runtime, "resolv.conf").apply { writeText("nameserver 223.5.5.5\nnameserver 8.8.8.8\n") }
-        val binds = volumeStore.readMounts(m, id).flatMap { mount -> listOf("-b", "${volumeStore.source(mount).canonicalPath}:${mount.target}") }
-        val args = listOf(File(native, "libproot.so").path, "--link2symlink", "-0", "--kill-on-exit", "-r", File(d, "rootfs").canonicalPath,
+        val mounts = volumeStore.readMounts(m, id)
+        val root = mounts.singleOrNull { it.target == "/" }?.let { volumeStore.source(it) } ?: File(d, "rootfs")
+        val binds = mounts.filterNot { it.target == "/" }.flatMap { mount -> listOf("-b", "${volumeStore.source(mount).canonicalPath}:${mount.target}") }
+        val args = listOf(File(native, "libproot.so").path, "--link2symlink", "-0", "--kill-on-exit", "-r", root.canonicalPath,
             "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "${dns.path}:/etc/resolv.conf") + binds + listOf("-w", cwd) + command
         return args to env
     }
@@ -1449,12 +1451,28 @@ class Engine internal constructor(
                 .onFailure { task("升级容器删除尚未完成，请检查存储后重新打开应用", scopeId = source.name) }
         }
     }
-    private suspend fun removeContainerLocked(id: String, oldId: String? = null) {
+    internal suspend fun previewDeletion(id: String) = withContext(Dispatchers.IO) {
+        lock(id).withLock { volumeMutex.withLock {
+            volumeStore.deletionPlan(containerRoot, id, configuredMounts(id))
+        } }
+    }
+
+    private suspend fun removeContainerLocked(id: String, oldId: String? = null, cleanup: ContainerDeletion? = null) {
         requireContainer(id); requireCoreTargetIdle(dir(id))
+        if (cleanup != null) {
+            check(cleanup.owner == id && configuredMounts(id) == cleanup.mounts) { "挂载配置已变更，请重新确认删除" }
+        }
         stopLocked(id)
         check(processes[id] == null && sessions[id].isNullOrEmpty()) { "Container cleanup pending" }
         volumeMutex.withLock {
             try {
+                if (cleanup != null) {
+                    check(volumeStore.deletionPlan(containerRoot, id, configuredMounts(id)) == cleanup) {
+                        "挂载或引用已变更，请重新确认删除"
+                    }
+                    requireSourcesUnreserved(cleanup.removable.keys.toList())
+                    cleanup.removable.keys.forEach { requireCoreTargetIdle(volumeStore.source(it)) }
+                }
                 val old = oldId?.takeUnless { Files.notExists(dir(it).toPath(), LinkOption.NOFOLLOW_LINKS) }?.let { meta(it) }
                 if (oldId != null && old != null && old.optString("supersededById") == id) {
                     check(oldId != id && meta(id).optString("upgradeFromId") == oldId)
@@ -1466,16 +1484,21 @@ class Engine internal constructor(
                 } else {
                     SafeFiles.deleteTree(dir(id)); SafeFiles.deleteTree(File(home, "runtime/$id"))
                 }
+                if (cleanup != null) {
+                    try { volumeStore.deleteExclusiveSources(containerRoot, cleanup) }
+                    catch (e: Exception) { throw IllegalStateException("容器已删除，但挂载数据未全部清理，请检查卷和映射来源", e) }
+                }
             } finally { inventory.withLock { refresh() } }
         }
     }
-    suspend fun removeContainer(id: String) = withContext(Dispatchers.IO) {
+    suspend fun removeContainer(id: String) = removeContainer(id, null)
+    internal suspend fun removeContainer(id: String, cleanup: ContainerDeletion?) = withContext(Dispatchers.IO) {
         val oldId = lock(id).withLock {
             requireContainer(id)
             meta(id).optString("upgradeFromId").takeIf { it.isNotBlank() }?.also { valid(it) }
         }
-        if (oldId == null) lock(id).withLock { removeContainerLocked(id) }
-        else withContainerLocks(id, oldId) { removeContainerLocked(id, oldId) }
+        if (oldId == null) lock(id).withLock { removeContainerLocked(id, cleanup = cleanup) }
+        else withContainerLocks(id, oldId) { removeContainerLocked(id, oldId, cleanup) }
     }
     suspend fun removeImage(id: String) = withContext(Dispatchers.IO) {
         lock("image-$id").withLock {
@@ -1634,7 +1657,7 @@ class Engine internal constructor(
             val archive = transferTemp()
             try {
                 progress("pack")
-                withFileNamespace(id, true) { ns, manifest ->
+                withFileNamespace(id, true, backup = true) { ns, manifest ->
                     check(!isContainerActive(id)) { "请先停止容器" }
                     config(dir(id))
                     val paths = ns.mounts.map { it.source.canonicalFile }
@@ -1849,12 +1872,16 @@ class Engine internal constructor(
                 (mount.sourcePath == "." || reserved.removePrefix("workspace:") == "." || key.startsWith("$reserved/") || reserved.startsWith("$key/"))) }
         }) { "来源正在升级复制，请等待完成" }
     }
-    private fun fileNamespace(id: String): ContainerNamespace {
+    private fun fileNamespace(id: String, backup: Boolean = false): ContainerNamespace {
         requireContainer(id)
-        val root = File(dir(id), "rootfs")
+        val mounts = volumeStore.readMounts(meta(id), id)
+        val system = mounts.singleOrNull { it.target == "/" }
+        val root = if (system != null && !backup) volumeStore.source(system) else File(dir(id), "rootfs")
         require(Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) { "rootfs不是非链接目录" }
-        return ContainerNamespace(root.canonicalFile, volumeStore.readMounts(meta(id), id).map {
-            FileMount(volumeStore.source(it).canonicalFile, it.target, it.kind)
+        // Backup reads payloads by index, independent of their guest paths.
+        val entries = if (backup) mounts else mounts.filterNot { it.target == "/" }
+        return ContainerNamespace(root.canonicalFile, entries.mapIndexed { index, mount ->
+            FileMount(volumeStore.source(mount).canonicalFile, if (backup) "/backup-$index" else mount.target, mount.kind)
         })
     }
     private fun terminalDimensions(rows: Int, cols: Int) { require(rows in 1..1000 && cols in 1..1000) { "终端尺寸须在1–1000行列" } }
@@ -2083,10 +2110,11 @@ class Engine internal constructor(
     private fun writePrivateTemp(file: File, data: ByteArray) {
         Files.newOutputStream(file.toPath(), java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE).use { it.write(data) }
     }
-    private suspend fun <T> withFileNamespace(id: String, mutation: Boolean, action: suspend (ContainerNamespace, File) -> T): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> withFileNamespace(id: String, mutation: Boolean, backup: Boolean = false, action: suspend (ContainerNamespace, File) -> T): T = withContext(Dispatchers.IO) {
         lock(id).withLock { volumeMutex.withLock { runtimeMountMutex.withLock {
             check(scope.isActive) { "引擎已经关闭" }
-            val namespace = fileNamespace(id)
+            val namespace = fileNamespace(id, backup)
+            requireCoreTargetIdle(namespace.rootfs)
             val mounts = volumeStore.readMounts(meta(id), id)
             requireSourcesUnreserved(mounts)
             requireCoreTargetIdle(dir(id)); namespace.mounts.forEach { requireCoreTargetIdle(it.source) }

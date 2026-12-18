@@ -113,10 +113,32 @@ class EditorInputTest {
     @Test fun mountTargetsNormalizeRelativeAndRejectUnsafePaths() {
         assertEquals(listOf(MountRequest("/data")), EditorInput.mounts(listOf(MountRequest(" data ")), emptyList()))
         failure { EditorInput.mounts(listOf(MountRequest("")), emptyList()) }
-        failure { EditorInput.mounts(listOf(MountRequest("/")), emptyList()) }
         failure { EditorInput.mounts(listOf(MountRequest("/proc/data")), emptyList()) }
         failure { EditorInput.mounts(listOf(MountRequest("/data/../x")), emptyList()) }
         failure { EditorInput.mounts(listOf(MountRequest("/data"), MountRequest("/data/sub")), emptyList()) }
+    }
+
+    @Test fun systemVolumeCopiesInitialFilesAndAllowsNamedChildVolume() {
+        val requests = listOf(MountRequest("/", copyInitial = false, volumeName = " Debian "),
+            MountRequest("data", volumeName = "数据库"))
+        val normalized = EditorInput.mounts(requests, emptyList())
+        assertEquals(MountRequest("/", volumeName = "Debian"), normalized[0])
+        assertEquals(MountRequest("/data", volumeName = "数据库"), normalized[1])
+        val old = VolumeMount("system", "/")
+        val edited = listOf(old.request(), normalized[1])
+        assertEquals(edited, EditorInput.mounts(edited, listOf(old)))
+        failure { EditorInput.mounts(listOf(MountRequest("/", sourceKind = MountSource.WORKSPACE, sourcePath = "root")), emptyList()) }
+        failure { EditorInput.mounts(listOf(MountRequest("/"), MountRequest("/")), emptyList()) }
+        failure { EditorInput.mounts(listOf(MountRequest("/data", volumeName = "a".repeat(65))), emptyList()) }
+    }
+
+    @Test fun systemPickerOnlyOffersUnusedSystemVolumes() {
+        val available = VolumeRecord("system", "Debian", 0, system = true)
+        val shared = VolumeRecord("ordinary", "数据", 2)
+        val all = listOf(available, shared, available.copy(id = "in-use", references = 1),
+            available.copy(id = "unknown", references = -1))
+        assertEquals(listOf(available), EditorInput.selectableVolumes(all, true))
+        assertEquals(listOf(shared), EditorInput.selectableVolumes(all, false))
     }
 
     @Test fun workspaceSeedRetainsFileAndDirectorySources() {

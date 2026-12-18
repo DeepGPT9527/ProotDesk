@@ -45,6 +45,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import dev.prootdesk.ui.ButtonKind
 import dev.prootdesk.ui.Callout
+import dev.prootdesk.ui.CheckRow
 import dev.prootdesk.ui.ConfirmDialog
 import dev.prootdesk.ui.Ds
 import dev.prootdesk.ui.DsBottomNav
@@ -516,11 +517,52 @@ fun App(engine: Engine) {
             })
     }
     deletion?.let { d ->
+        var plan by remember(d) { mutableStateOf<ContainerDeletion?>(null) }
+        var checked by remember(d) { mutableStateOf(false) }
+        var auditFailed by remember(d) { mutableStateOf(false) }
+        val volumes by engine.volumes.collectAsStateWithLifecycle()
+        LaunchedEffect(d) {
+            if (!d.first) {
+                try { plan = engine.previewDeletion(d.second) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { auditFailed = true }
+            }
+        }
         ConfirmDialog(title = if (d.first) context.getString(R.string.action_delete_image) else context.getString(R.string.action_delete_container),
             subtitle = if (d.first) images.find { it.id == d.second }?.reference else containers.find { it.id == d.second }?.name,
             text = if (d.first) context.getString(R.string.action_delete_image_hint) else context.getString(R.string.action_delete_container_hint),
             confirmLabel = context.getString(R.string.action_delete), danger = true,
-            onConfirm = { deletion = null; run { if (d.first) engine.removeImage(d.second) else { engine.removeContainer(d.second); if (selected == d.second) selected = null } } },
-            onDismiss = { deletion = null })
+            onConfirm = {
+                val cleanup = if (checked) plan else null
+                deletion = null
+                run {
+                    if (d.first) engine.removeImage(d.second)
+                    else {
+                        engine.removeContainer(d.second, cleanup)
+                        if (selected == d.second) selected = null
+                    }
+                }
+            },
+            onDismiss = { deletion = null },
+            extra = {
+                if (!d.first) {
+                    val sources = plan?.removable?.keys.orEmpty()
+                    CheckRow(context.getString(R.string.action_delete_sources), checked, { checked = it }, enabled = sources.isNotEmpty())
+                    when {
+                        auditFailed -> Hint(context.getString(R.string.action_sources_unavailable))
+                        plan == null -> Hint(context.getString(R.string.action_sources_checking))
+                        sources.isEmpty() -> Hint(context.getString(R.string.action_sources_none))
+                        else -> {
+                            Hint(context.getString(R.string.action_sources_scope), tone = if (checked) Tone.Danger else null)
+                            sources.forEach { mount ->
+                                val source = if (mount.sourceKind == MountSource.VOLUME) {
+                                    volumes.find { it.id == mount.sourceId }?.name ?: mount.sourceId
+                                } else mount.sourcePath
+                                Text("${mount.target}  ·  $source", color = Ds.colors.textSecondary, style = Ds.monoSmall)
+                            }
+                        }
+                    }
+                }
+            })
     }
 }

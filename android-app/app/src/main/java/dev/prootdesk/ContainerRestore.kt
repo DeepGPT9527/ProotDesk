@@ -59,7 +59,8 @@ internal suspend fun VolumeStore.restorePayloads(
         val payload = File(root, index.toString())
         val restored = if (old.sourceKind == MountSource.VOLUME) {
             volumes[old.sourceId]?.copy(target = old.target) ?: run {
-                val prepared = prepare(listOf(MountRequest(old.target, copyInitial = false)), root, name)
+                if (old.target == "/") require(!payload.list().isNullOrEmpty()) { "系统卷为空" }
+                val prepared = prepare(listOf(MountRequest(old.target, copyInitial = old.target == "/")), root, name, restoring = true)
                 created.addAll(prepared.created)
                 val fresh = prepared.mounts.single()
                 val dest = directory(fresh.sourceId)

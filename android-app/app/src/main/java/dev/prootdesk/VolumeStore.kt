@@ -34,6 +34,12 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
     private fun validateId(id: String) { require(id.matches(Regex("[A-Za-z0-9-]{1,64}"))) { "无效数据卷 ID" } }
     private fun path(id: String): File { checkRoots(); validateId(id); return File(root, id) }
     private fun definition(id: String): File { checkRoots(); validateId(id); return File(definitions, "$id.json") }
+    private fun systemVolume(id: String): Boolean {
+        val file = definition(id)
+        if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        require(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS))
+        return JSONObject(file.readText()).optBoolean("system")
+    }
     fun directory(id: String): File {
         val dir = path(id)
         require(Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) { "数据卷 $id 不存在；不会自动创建空卷替代它" }
@@ -59,7 +65,7 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
     }
     fun json(mounts: List<VolumeMount>): JSONArray = JSONArray().apply { mounts.forEach { put(it.json()) } }
     suspend fun prepare(requests: List<MountRequest>, sourceObject: File, owner: String,
-        previous: List<VolumeMount> = emptyList()): PreparedMounts {
+        previous: List<VolumeMount> = emptyList(), restoring: Boolean = false): PreparedMounts {
         MountRules.validate(requests)
         val created = mutableListOf<String>(); val result = mutableListOf<VolumeMount>()
         try {
@@ -78,7 +84,14 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
                     continue
                 }
                 if (request.sourceId.isNotEmpty()) {
-                    directory(request.sourceId)
+                    val src = directory(request.sourceId)
+                    require(systemVolume(request.sourceId) == (target == "/")) { "系统卷只能用于根目录，普通卷不能作为系统卷" }
+                    if (target == "/") {
+                        require(!src.list().isNullOrEmpty()) { "系统卷为空或无法读取" }
+                        if (previous.none { it.sourceId == request.sourceId && it.target == "/" }) {
+                            require(allReferences(File(home, "containers")).none { it.sourceId == request.sourceId }) { "系统卷已被引用" }
+                        }
+                    }
                     result.add(VolumeMount(request.sourceId, target))
                     continue
                 }
@@ -89,10 +102,13 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
                 }
                 val id = UUID.randomUUID().toString(); created.add(id)
                 val dest = path(id)
-                if (request.copyInitial) core(listOf("volume-init", sourceObject.canonicalPath, target, dest.canonicalPath))
+                if (restoring) check(dest.mkdir())
+                else if (target == "/") core(listOf("copy-path", File(sourceObject, "rootfs").canonicalPath, dest.canonicalPath))
+                else if (request.copyInitial) core(listOf("volume-init", sourceObject.canonicalPath, target, dest.canonicalPath))
                 else check(dest.mkdir()) { "无法创建新卷" }
                 require(Files.isDirectory(dest.toPath(), LinkOption.NOFOLLOW_LINKS)) { "数据卷初始化未完成" }
-                atomicJson(definition(id), JSONObject().put("id", id).put("name", "$owner:$target").put("createdAt", System.currentTimeMillis()))
+                atomicJson(definition(id), JSONObject().put("id", id).put("name", request.volumeName.trim().ifBlank { "$owner:$target" })
+                    .put("system", target == "/").put("createdAt", System.currentTimeMillis()))
                 result.add(VolumeMount(id, target))
             }
             return PreparedMounts(result, created)
@@ -206,7 +222,7 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
             }
             return j.put("schemaVersion", 3).put("mounts", json(changed)).put("name", originalName + suffix).put("upgradeOriginalName", originalName)
         }
-        suspend fun copy(onPrepared: suspend () -> Unit) {
+        suspend fun copy(newRoot: File? = null, onPrepared: suspend () -> Unit) {
             // Payload of old volume IDs is never moved/modified. Only its display metadata changes.
             volumes.forEach { id ->
                 val j = oldDefinitions[id]?.let { JSONObject(it.toString(Charsets.UTF_8)) } ?: JSONObject().put("id", id).put("name", "旧卷 ${id.take(8)}")
@@ -220,7 +236,8 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
             onPrepared() // Publish old backup names/paths before potentially slow copy IO.
             volumes.forEach { id ->
                 val newId = newIds.getValue(id)
-                core(listOf("copy-path", directory(id).canonicalPath, path(newId).canonicalPath))
+                val src = if (mounts.any { it.target == "/" && it.sourceId == id }) requireNotNull(newRoot) else directory(id)
+                core(listOf("copy-path", src.canonicalPath, path(newId).canonicalPath))
                 directory(newId); copiedVolumes.add(id)
                 val j = oldDefinitions[id]?.let { JSONObject(it.toString(Charsets.UTF_8)) } ?: JSONObject().put("name", "旧卷 ${id.take(8)}")
                 atomicJson(definition(newId), j.put("id", newId).put("copyFrom", id).put("copyFromContainer", containerId).put("createdAt", System.currentTimeMillis()))
@@ -265,7 +282,8 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
             .map { dir ->
                 validateId(dir.name)
                 val name = runCatching { JSONObject(definition(dir.name).readText()).getString("name") }.getOrDefault("旧卷 ${dir.name.take(8)}")
-                VolumeRecord(dir.name, name, refs?.count { it.sourceId == dir.name } ?: -1)
+                VolumeRecord(dir.name, name, refs?.count { it.sourceId == dir.name } ?: -1,
+                    runCatching { systemVolume(dir.name) }.getOrDefault(false))
             }
     }
     fun remove(id: String, containers: File) {

@@ -28,8 +28,13 @@
     <string name="action_delete_image">删除镜像？</string>
     <string name="action_delete_container">删除容器？</string>
     <string name="action_delete_image_hint">仅删除未被容器引用的镜像。</string>
-    <string name="action_delete_container_hint">将停止容器并永久删除 rootfs、日志和配置；数据卷保留，可在设置里单独删除未引用卷。</string>
+    <string name="action_delete_container_hint">将停止并永久删除容器、私有文件系统、日志和配置。默认保留挂载数据。</string>
     <string name="action_delete">删除</string>
     <string name="action_remove_active">先停止当前下载，再删除任务及未完成的暂存文件。保留共享下载缓存和已生成的镜像。</string>
     <string name="action_remove_paused">删除任务及未完成的暂存文件。保留共享下载缓存和已生成的镜像。</string>
+    <string name="action_delete_sources">同时删除独占卷和映射数据</string>
+    <string name="action_sources_unavailable">无法核对引用，挂载数据将保留。</string>
+    <string name="action_sources_checking">正在核对挂载引用…</string>
+    <string name="action_sources_none">没有可清理的独占来源。</string>
+    <string name="action_sources_scope">勾选后将永久删除下列来源及目录内的全部文件。共享来源和映射根目录会保留。</string>
 </resources>

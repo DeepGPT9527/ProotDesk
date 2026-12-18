@@ -40,7 +40,8 @@ internal fun suggestedUpgradeReference(reference: String): String {
     val images by engine.images.collectAsStateWithLifecycle()
     val current = containers.find { it.id == container.id }
     val old = containers.find { it.id == container.upgradeFromId }
-    var acknowledged by remember(container.id, rollback) { mutableStateOf(false) }
+    val system = current?.mounts?.any { it.target == "/" } == true
+    var acknowledged by remember(container.id, rollback, current?.mounts) { mutableStateOf(false) }
     var local by remember(container.id, rollback) { mutableStateOf(false) }
     var reference by remember(container.id, rollback) { mutableStateOf(suggestedUpgradeReference(container.image)) }
     var imageId by remember(container.id, rollback) { mutableStateOf<String?>(null) }
@@ -51,7 +52,7 @@ internal fun suggestedUpgradeReference(reference: String): String {
     DsDialog(title = if (rollback) "确认回退" else "选择镜像并备份升级", subtitle = container.name, onDismiss = onDismiss,
         dismissible = !busy, progress = busy, buttons = {
             DsButton("取消", onDismiss, kind = ButtonKind.Ghost, enabled = !busy)
-            DsButton(if (rollback) "停止候选并回退" else "提交后台升级", {
+            DsButton(if (rollback) "停止候选并回退" else if (system) "保留旧卷并升级" else "提交后台升级", {
                 scope.launch {
                     busy = true; error = null
                     try {
@@ -66,7 +67,7 @@ internal fun suggestedUpgradeReference(reference: String): String {
                             onFinished(container.id, false)
                         }
                     } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { engine.clientEvent("提交升级/回退失败：${e.javaClass.simpleName}", true); error = e.message ?: "操作失败" }
+                    catch (e: Exception) { error = operationFailure(e, "提交升级/回退失败") { engine.clientEvent(it, true) } }
                     finally { busy = false }
                 }
             }, kind = if (rollback) ButtonKind.Danger else ButtonKind.Primary,
@@ -86,11 +87,21 @@ internal fun suggestedUpgradeReference(reference: String): String {
                 }
             }
             Hint("任务在后台执行，提交后可继续操作其它卡片。默认 latest 只是建议，可更换任何有效引用或本地镜像。")
-            Hint("镜像准备好后停止旧容器，旧容器/卷加备份后缀；复制本地挂载数据，再用原名部署新容器。原来停止则不自动启动。")
+            if (system) {
+                Callout("检测到根目录 / 挂载了系统卷。升级或更换镜像时，原系统卷随旧容器保留，新容器从新镜像创建系统卷。手动安装的软件和系统修改不会迁移，其他挂载数据将单独复制。", tone = Tone.Warn)
+                val transfers = rememberContainerTransfers(engine, containers, onError = { error = it }, onRestored = {})
+                val stopped = current?.state == Status.STOPPED || current?.state == Status.ERROR
+                DsButton(if (stopped) "先备份容器和数据" else "停机后可先备份", {
+                    current?.let { transfers.backup(it) }
+                }, kind = ButtonKind.Outline, icon = DsIcons.Database, enabled = stopped && !busy)
+            } else {
+                Hint("镜像准备好后停止旧容器，旧容器/卷加备份后缀；复制本地挂载数据，再用原名部署新容器。原来停止则不自动启动。")
+            }
             LabeledValue("当前挂载", current?.mounts?.joinToString { it.target }?.ifBlank { "无；请先配置实际数据目录" } ?: "容器已不存在", maxLines = 4)
         }
-        Callout("备份仅覆盖配置的本地数据来源。rootfs手工修改、未挂载数据及外部服务不自动迁移/恢复；复制期间共享来源可能使操作被拒绝。", tone = Tone.Warn)
-        CheckRow("我了解备份范围和新旧数据不会自动合并", acknowledged, { if (!busy) acknowledged = it }, enabled = !busy)
+        if (!system) Callout("备份仅覆盖配置的本地数据来源。rootfs手工修改、未挂载数据及外部服务不自动迁移/恢复；复制期间共享来源可能使操作被拒绝。", tone = Tone.Warn)
+        CheckRow(if (system && !rollback) "我了解升级后将启用全新的系统卷" else "我了解备份范围和新旧数据不会自动合并",
+            acknowledged, { if (!busy) acknowledged = it }, enabled = !busy)
         error?.let { Callout(it, tone = Tone.Danger) }
     }
 }

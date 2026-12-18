@@ -144,6 +144,79 @@ class EngineTransferTest {
         assertEquals(setOf("mismatch.json", "incomplete.json"), pending.list()!!.toSet())
         assertTrue(File(home, "images/incomplete/config.json").isFile)
     }
+    @Test fun namedSystemVolumeIsExclusiveAndSurvivesContainerDeletion() = runBlocking {
+        val image = engine.pull("fixture:latest")
+        val id = engine.create(image, "first", mounts = listOf(MountRequest("/", volumeName = "linux")))
+        val system = engine.configuredMounts(id).single()
+        val record = engine.volumes.value.single()
+        assertTrue(record.system)
+        assertEquals("linux", record.name)
+        val config = File(home, "volumes/${system.sourceId}/etc/config")
+        assertEquals("image default config", config.readText())
+        config.writeText("changed")
+        assertTrue(runCatching { engine.create(image, "busy", mounts = listOf(system.request())) }.isFailure)
+        engine.removeContainer(id)
+        val next = engine.create(image, "next", mounts = listOf(system.request()))
+        assertEquals(system, engine.configuredMounts(next).single())
+        assertEquals("changed", config.readText())
+    }
+
+    @Test fun deletionPreservesSourcesUnlessExplicitlySelected() = runBlocking {
+        val image = engine.pull("fixture:latest")
+        val request = listOf(MountRequest("/db", copyInitial = false), MountRequest("/env", copyInitial = false,
+            sourceKind = MountSource.WORKSPACE, sourcePath = "config/app.env", kind = MountKind.FILE))
+        val id = engine.create(image, "keep", mounts = request)
+        val mounts = engine.configuredMounts(id)
+        val volume = File(home, "volumes/${mounts.first().sourceId}")
+        val definition = File(home, "volume-meta/${mounts.first().sourceId}.json")
+        val config = File(home, "mapping-root/config/app.env")
+        engine.removeContainer(id)
+        assertTrue(volume.exists() && definition.exists() && config.exists())
+        val next = engine.create(image, "clear", mounts = mounts.map { it.request() })
+        val plan = engine.previewDeletion(next)
+        assertEquals(2, plan.removable.size)
+        engine.removeContainer(next, plan)
+        assertFalse(volume.exists() || definition.exists() || config.exists())
+        assertTrue(config.parentFile!!.isDirectory)
+    }
+
+    @Test fun rejectsStaleCleanupAndRechecksOverlappingMappingsAndSharedVolumes() = runBlocking {
+        val image = engine.pull("fixture:latest")
+        val id = engine.create(image, "one", mounts = listOf(
+            MountRequest("/db", copyInitial = false),
+            MountRequest("/config", copyInitial = false, sourceKind = MountSource.WORKSPACE, sourcePath = "shared"),
+            MountRequest("/private", copyInitial = false, sourceKind = MountSource.WORKSPACE, sourcePath = "private")))
+        val volume = engine.configuredMounts(id).first()
+        val stale = engine.previewDeletion(id)
+        engine.create(image, "two", mounts = listOf(volume.request(),
+            MountRequest("/child", copyInitial = false, sourceKind = MountSource.WORKSPACE, sourcePath = "shared/child")))
+        assertTrue(runCatching { engine.removeContainer(id, stale) }.isFailure)
+        assertTrue(File(home, "containers/$id").isDirectory)
+        val plan = engine.previewDeletion(id)
+        assertEquals("private", plan.removable.keys.single().sourcePath)
+        engine.removeContainer(id, plan)
+        assertTrue(File(home, "volumes/${volume.sourceId}").isDirectory)
+        assertTrue(File(home, "mapping-root/shared/child").isDirectory)
+        assertFalse(File(home, "mapping-root/private").exists())
+    }
+
+    @Test fun deletionExcludesMappingRootPreviousAndStagedReferences() = runBlocking {
+        val image = engine.pull("fixture:latest")
+        val id = engine.create(image, "one", mounts = listOf(
+            MountRequest("/root-dir", copyInitial = false, sourceKind = MountSource.WORKSPACE, sourcePath = "."),
+            MountRequest("/first", copyInitial = false), MountRequest("/second", copyInitial = false)))
+        val mounts = engine.configuredMounts(id)
+        val other = engine.create(image, "two", mounts = emptyList())
+        fun reference(path: String, mount: VolumeMount) {
+            val file = File(home, "containers/$path")
+            file.parentFile!!.mkdirs()
+            file.writeText(JSONObject().put("schemaVersion", 3).put("mounts", org.json.JSONArray().put(mount.json())).toString())
+        }
+        reference("$other/meta.prev.json", mounts[1])
+        reference(".creating-pending/meta.json", mounts[2])
+        assertTrue(engine.previewDeletion(id).removable.isEmpty())
+    }
+
     @Test fun brokenContainerMetadataDoesNotMasqueradeAsNoVolumes() = runBlocking {
         val img = engine.pull("sample:latest")
         val id = engine.create(img, "fixture", mounts = listOf(MountRequest("/db", copyInitial = false)))

@@ -169,7 +169,7 @@ fun MappingSettings(engine: Engine, onError: (String) -> Unit, runOperation: ((s
         if (request == null || working) fail(context.getString(R.string.ui_target_unavailable))
         else perform({ engine.importMappingFile(uri, request.path) }, request, "文件已导入映射根")
     }
-    Callout("应用私有映射根可供多个容器共享。这里只创建或导入来源，不提供删除，避免误删容器数据。删除容器/移除挂载不会删除这些来源；卸载应用会清除全部。")
+    Callout("应用私有映射根可供多个容器共享。这里只创建或导入来源，不提供删除，避免误删容器数据。移除挂载会保留来源。删除容器时可勾选清理独占来源。卸载应用会清除全部。")
     Panel(spacing = 6.dp) {
         PanelHeading("映射根位置")
         SelectionContainer { Text(listing.root.ifBlank { "读取中…" }, color = Ds.colors.textSecondary, style = Ds.monoSmall) }

@@ -139,6 +139,7 @@ class Engine internal constructor(
     val images = MutableStateFlow<List<ImageRecord>>(emptyList())
     val containers = MutableStateFlow<List<ContainerRecord>>(emptyList())
     val taskLog = MutableStateFlow("")
+    val pendingReviews = MutableStateFlow<List<CreateTask>>(emptyList())
     val createRecoveryIssues = MutableStateFlow<List<String>>(emptyList())
     init {
         recoverCandidateDeletes()
@@ -173,7 +174,46 @@ class Engine internal constructor(
                 issues.add("未找到容器目录，创建任务待核对：" + row.id)
             }
         }
+        pendingReviews.value = createTaskStore.unresolvedTasks()
         createRecoveryIssues.value = issues.toList()
+    }
+
+    suspend fun archiveReviewedTask(row: CreateTask) = reviewCreate(row, restore = false)
+
+    suspend fun restoreInterruptedTask(row: CreateTask) = reviewCreate(row, restore = true)
+
+    private suspend fun reviewCreate(row: CreateTask, restore: Boolean) = withContext(Dispatchers.IO) {
+        volumeMutex.withLock {
+            inventory.withLock {
+                val id = row.containerId
+                val stage = createStage(id)
+                check(row in createTaskStore.unresolvedTasks() && !createJobs.containsKey(row.id))
+                requireCoreTargetIdle(stage)
+                val target = dir(id).toPath()
+                check(Files.notExists(target, LinkOption.NOFOLLOW_LINKS))
+                if (restore) {
+                    check(row.state == CreateTaskStore.INTERRUPTED)
+                    val entries = checkNotNull(containerRoot.listFiles())
+                    check(entries.none { it.name.startsWith(".staging-clone-.creating-$id-") ||
+                        it.name.startsWith(".staging-clone-$id-") })
+                    config(stage).getString("image")
+                    check(Files.isDirectory(File(stage, "rootfs").toPath(), LinkOption.NOFOLLOW_LINKS))
+                    val file = File(stage, "meta.json")
+                    check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS))
+                    val metadata = JSONObject(file.readText())
+                    check(metadata.getString("imageId") == row.imageId && metadata.getString("name").isNotBlank())
+                    check(metadata.getInt("schemaVersion") == 3)
+                    volumeStore.readMounts(metadata, id).forEach { volumeStore.source(it) }
+                    Files.move(stage.toPath(), target, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                } else {
+                    check(!hasCreateStage(id))
+                    createTaskStore.archive(row.id)
+                }
+                refresh()
+                reconcileCreates()
+                check(row !in pendingReviews.value)
+            }
+        }
     }
 
     suspend fun recheckCreates() = withContext(Dispatchers.IO) {
@@ -1589,6 +1629,34 @@ class Engine internal constructor(
             } finally { temp.delete() }
         }
     }
+    suspend fun backupContainer(id: String, uri: Uri) = withContext(Dispatchers.IO) {
+        transferActivity {
+            val archive = transferTemp()
+            try {
+                withFileNamespace(id, true) { ns, manifest ->
+                    check(!isContainerActive(id)) { "请先停止容器" }
+                    config(dir(id))
+                    val paths = ns.mounts.map { it.source.canonicalFile }
+                    for (other in containers.value.filter { isContainerActive(it.id) }) {
+                        val sources = fileNamespace(other.id).mounts
+                        check(sources.none { m -> paths.any { it.startsWith(m.source) || m.source.startsWith(it) } }) {
+                            "请停止使用相同数据的容器"
+                        }
+                    }
+                    core(listOf("container-backup", manifest.path, archive.path),
+                        namespaceTargets = listOf(dir(id).absolutePath, archive.path) + paths.map { it.path })
+                }
+                check(archive.length() in 1L..(10L shl 30))
+                val output = uriOutput(uri) ?: error("无法写入所选位置")
+                val input = try { archive.inputStream() } catch (e: Exception) {
+                    closeOwnedTransfer(output)
+                    throw e
+                }
+                copyStreams(input, output, 10L shl 30)
+            } finally { cleanupFileTemps(archive) }
+        }
+    }
+
     suspend fun exportImage(id: String, uri: Uri, format: String = "docker") = exportImageTo(id, format) { temp ->
         val output = uriOutput(uri) ?: error("无法写入所选归档位置")
         val input = try { Files.newInputStream(temp.toPath()) } catch (e: Exception) { runCatching { closeOwnedTransfer(output) }.onFailure { e.addSuppressed(it) }; throw e }
@@ -1964,6 +2032,9 @@ class Engine internal constructor(
         var event: JSONObject? = null
         val targets = listOf(namespace.rootfs.canonicalPath, manifest.canonicalPath) + namespace.mounts.map { it.source.canonicalPath } + temps.map { it.canonicalPath }
         core(listOf("fs-$operation", manifest.canonicalPath) + args, namespaceTargets = targets) { value ->
+            if (value.optString("stage") == "fs" && value.optString("type") == "error") {
+                throw browserFileFailure(value.optString("message"))
+            }
             if (value.optString("stage") == "fs" && value.optString("type") == operation) {
                 require(event == null) { "重复文件操作结果" }; event = value
             }
@@ -2068,6 +2139,17 @@ class Engine internal constructor(
     }
     suspend fun deleteContainerPath(id: String, path: String, recursive: Boolean = false) {
         withFileNamespace(id, true) { namespace, manifest -> fsOperation(namespace, manifest, "delete", listOf(namespace.requireMutation(path), recursive.toString())) }
+    }
+
+    internal fun previousLaunchSettings(id: String): JSONObject {
+        val current = meta(id)
+        val file = File(dir(id), "meta.prev.json")
+        check(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS))
+        val previous = JSONObject(file.readText())
+        check(previous.getString("imageId") == current.getString("imageId"))
+        previous.getJSONObject("env")
+        previous.getString("name")
+        return previous
     }
 
     fun editable(id: String): JSONObject = meta(id)

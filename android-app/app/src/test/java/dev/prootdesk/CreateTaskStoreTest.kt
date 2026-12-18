@@ -39,6 +39,44 @@ class CreateTaskStoreTest {
         assertEquals(CreateTaskStore.INTERRUPTED, CreateTaskStore(home).get("task-1").state)
     }
 
+    @Test fun reviewedTasksRemainQueryableAfterRestartAndLeaveRecovery() {
+        val home = temp.newFolder("home")
+        val first = CreateTaskStore(home)
+        first.enqueue("queued", "c1", "img")
+        first.enqueue("cleanup", "c2", "img")
+        first.update("cleanup", CreateTaskStore.CLEANUP_PENDING, "cleanup-pending", "待清理")
+        val store = CreateTaskStore(home)
+        val reviewed = store.unresolvedTasks().map { task ->
+            val archived = store.archive(task.id)
+            assertEquals(CreateTaskStore.ARCHIVED, archived.state)
+            assertEquals(task.stage, archived.stage)
+            assertEquals(task.containerId, archived.containerId)
+            archived
+        }
+        assertEquals(2, reviewed.size)
+        val reopened = CreateTaskStore(home)
+        assertTrue(reopened.unresolvedTasks().isEmpty())
+        assertEquals(reviewed, reopened.tasks.value)
+        reviewed.forEach { assertEquals(it, reopened.get(it.id)) }
+    }
+
+    @Test fun onlyUnresolvedTasksCanBeArchivedAndArchivedRecordsStayFinal() {
+        val home = temp.newFolder("home")
+        val first = CreateTaskStore(home)
+        first.enqueue("task", "container", "image")
+        assertThrows(IllegalStateException::class.java) { first.archive("task") }
+        assertThrows(IllegalArgumentException::class.java) {
+            first.update("task", CreateTaskStore.ARCHIVED, "failed", "")
+        }
+        val store = CreateTaskStore(home)
+        val archived = store.archive("task")
+        assertThrows(IllegalStateException::class.java) { store.archive("task") }
+        assertThrows(IllegalStateException::class.java) {
+            store.update("task", CreateTaskStore.FAILED, "failed", "")
+        }
+        assertEquals(archived, CreateTaskStore(home).get("task"))
+    }
+
     @Test fun resultContainerIdAndTerminalStateSurviveReload() {
         val home = temp.newFolder("home")
         val store = CreateTaskStore(home)
@@ -147,6 +185,11 @@ class CreateTaskStoreTest {
         assertEquals(resolved, fourth.getOrNull("t-0"))
         assertEquals(CreateTaskStore.MAX_TASKS, fourth.unresolvedTasks().size)
         assertEquals(CreateTaskStore.INTERRUPTED, fourth.get("new").state)
+        fourth.archive("t-1")
+        fourth.enqueue("next", "c-next", "img")
+        fourth.enqueue("another", "c-another", "img")
+        assertEquals(null, CreateTaskStore(home).getOrNull("t-1"))
+        assertEquals(CreateTaskStore.INTERRUPTED, fourth.get("t-2").state)
     }
 
     @Test fun cleanupBacklogPreservesActiveLimitAndDoesNotRotateUnresolvedRows() {
@@ -175,6 +218,7 @@ class CreateTaskStoreTest {
         assertThrows(java.io.IOException::class.java) {
             store.update("t-0", CreateTaskStore.SUCCEEDED, CreateTaskStore.COMMITTED, "已核对")
         }
+        assertThrows(java.io.IOException::class.java) { store.archive("t-0") }
         assertEquals(before, store.unresolvedTasks())
         assertEquals(before, CreateTaskStore(home).unresolvedTasks())
     }

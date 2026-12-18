@@ -1,0 +1,17 @@
+<resources>
+    <string name="files_space">Storage is full. Free space on the device or destination and check the file before retrying.</string>
+    <string name="files_changed">The file or directory changed. Copy any edits, refresh and compare before saving again.</string>
+    <string name="files_exists">The destination already exists. Refresh the directory and choose a different name.</string>
+    <string name="files_denied">Access denied. Check permissions or select another location.</string>
+    <string name="files_missing">File or folder not found. Refresh the directory and check the path.</string>
+    <string name="files_nonempty">This folder contains files. Check and back them up before deleting.</string>
+    <string name="files_cross_mount">Moves cannot cross mounts. Choose a destination in the same mount.</string>
+    <string name="files_protected">This location is protected. Choose a regular path outside system directories and keep mount roots intact.</string>
+    <string name="files_restore">Data recovery is pending. Verify recovery in the upgrade workflow before editing.</string>
+    <string name="files_busy">An operation is still in progress. Wait for it to finish and refresh.</string>
+    <string name="files_size">Check the file type and size. Import supports up to 64 MiB and export up to 10 GiB for regular files.</string>
+    <string name="files_type">The file type does not match. Check the parent folder and select a regular file for editing.</string>
+    <string name="files_path">Choose a valid new path. Use the parent button instead of .. to go up.</string>
+    <string name="files_unknown">File operation failed. Refresh to check the result and verify the path before retrying.</string>
+    <string name="files_picker">The system file picker is unavailable. Enable the system Files app and try again.</string>
+</resources>

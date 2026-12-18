@@ -1,0 +1,7 @@
+<resources>
+    <string name="diagnostics_export">Export diagnostics</string>
+    <string name="diagnostics_description">Save a JSON summary with app version, Android API level, container state counts and totals, warnings and errors by source for all retained log entries. Filters and pause do not apply. Messages, identifiers and terminal output are excluded.</string>
+    <string name="diagnostics_choose">Choose location</string>
+    <string name="diagnostics_saved">Diagnostic summary saved.</string>
+    <string name="diagnostics_failed">Could not save the summary. Check available storage or choose another location.</string>
+</resources>

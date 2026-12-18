@@ -10,6 +10,11 @@ class McpUiStateTest {
     private fun settings(permission: McpPermission, autoStartOnOpen: Boolean = false, auth: McpAuthMode = McpAuthMode.NONE) =
         McpLocalSettings(permissions = mapOf(McpFeature.FILE_READ to permission), autoStartOnOpen = autoStartOnOpen, authMode = auth)
 
+    @Test fun clipboardEndpointIsACompleteLocalUrlWithoutCredentials() {
+        assertEquals("http://127.0.0.1:9108/mcp", mcpLocalEndpoint(9108))
+        assertEquals("http://127.0.0.1:12345/mcp", mcpLocalEndpoint(12345))
+    }
+
     @Test fun serviceLabelsDistinguishListenerAndCleanup() {
         assertEquals(R.string.mcp_service_stopped, McpUiState.serviceLabel(false, false))
         assertEquals(R.string.mcp_service_running, McpUiState.serviceLabel(true, false))

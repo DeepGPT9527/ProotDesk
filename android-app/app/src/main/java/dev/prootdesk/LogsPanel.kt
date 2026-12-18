@@ -215,6 +215,7 @@ fun LogsPanel(engine: Engine, containers: List<ContainerRecord>, selected: Strin
                 "样本时间 ${format.format(Date(availableEntries.minOf { it.at }))} 至 ${format.format(Date(availableEntries.maxOf { it.at }))}"
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Hint("${if (follow) "跟随中" else "已暂停"} · 命中 ${query.matchedCount} 条 · 显示 ${rows.size} 条", Modifier.weight(1f))
+                DiagnosticExport(entries, containers, onError)
                 HelpButton("日志范围", "$queryStatus\n$availableRange\n查询仅覆盖内存快照。启动时最多读取 JSONL 尾部 512 KiB，暂停后固定当前样本。")
             }
             val muted = colors.textMuted; val danger = colors.danger; val warn = colors.warn; val accent = colors.accent

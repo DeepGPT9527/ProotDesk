@@ -268,7 +268,7 @@ class EngineLifecycleTest {
         repeat(2) {
             restartForRecovery()
             assertEquals(id, engine.containers.value.single().id)
-            assertEquals(1, engine.auditedVolumes().single().references)
+            assertEquals(2, engine.auditedVolumes().single().references)
             assertEquals("SUCCEEDED", engine.containerCreateTask("published")!!.state)
             assertEquals(3, engine.createRecoveryIssues.value.size)
             assertEquals(launches, builders.size)
@@ -282,6 +282,71 @@ class EngineLifecycleTest {
         assertTrue(engine.createRecoveryIssues.value.single().contains("queued-task"))
         assertEquals("INTERRUPTED", engine.containerCreateTask("queued-task")!!.state)
         assertFalse(File(home, "containers/never-started").exists())
+    }
+
+    @Test fun reviewedTaskWithoutResidueStaysArchivedAfterRestart() = runBlocking {
+        CreateTaskStore(home).enqueue("review", "absent", "fixture")
+        restartForRecovery()
+        engine.archiveReviewedTask(engine.pendingReviews.value.single())
+        assertTrue(engine.pendingReviews.value.isEmpty())
+        restartForRecovery()
+        assertEquals("ARCHIVED", engine.containerCreateTask("review")!!.state)
+        assertTrue(engine.pendingReviews.value.isEmpty())
+        assertTrue(engine.createRecoveryIssues.value.isEmpty())
+    }
+
+    @Test fun reviewRechecksNewResidueAndPreservesIncompleteStage() = runBlocking {
+        engine.pull("fixture:arm64")
+        val store = CreateTaskStore(home)
+        store.enqueue("review", "partial", engine.images.value.single().id)
+        store.update("review", "RUNNING", "mount-initialization", "pending")
+        restartForRecovery()
+        val row = engine.pendingReviews.value.single()
+        val stage = File(home, "containers/.creating-partial")
+        makeImage(stage, "fixture:arm64")
+        assertTrue(runCatching { engine.archiveReviewedTask(row) }.isFailure)
+        assertTrue(runCatching { engine.restoreInterruptedTask(row) }.isFailure)
+        assertEquals("fixture", File(stage, "rootfs/app").readText())
+        assertFalse(File(home, "containers/partial").exists())
+        assertEquals("INTERRUPTED", engine.containerCreateTask("review")!!.state)
+    }
+
+    @Test fun reviewedCompleteStageRestoresOnceWithoutCloning() = runBlocking {
+        engine.pull("fixture:arm64")
+        val id = engine.create(engine.images.value.single().id, "restore", mounts = listOf(MountRequest("/db", copyInitial = false)))
+        val published = File(home, "containers/$id")
+        val stage = File(home, "containers/.creating-$id")
+        val store = CreateTaskStore(home)
+        store.enqueue("review", id, engine.images.value.single().id)
+        store.update("review", "RUNNING", "mount-initialization", "pending")
+        check(published.renameTo(stage))
+        val launches = builders.size
+        restartForRecovery()
+        val row = engine.pendingReviews.value.single()
+        val volume = engine.auditedVolumes().single()
+        assertEquals(1, volume.references)
+        assertTrue(runCatching { engine.removeVolume(volume.id) }.isFailure)
+        engine.restoreInterruptedTask(row)
+        assertEquals(1, engine.auditedVolumes().single().references)
+        assertFalse(stage.exists())
+        assertEquals("fixture", File(published, "rootfs/app").readText())
+        assertTrue(engine.pendingReviews.value.isEmpty())
+        restartForRecovery()
+        assertEquals(id, engine.containers.value.single().id)
+        assertEquals("SUCCEEDED", engine.containerCreateTask("review")!!.state)
+        assertEquals(launches, builders.size)
+    }
+
+    @Test fun previousSettingsPreviewLeavesCurrentMetadataUntouched() = runBlocking {
+        val id = container()
+        val before = engine.editable(id).toString()
+        val backup = File(home, "containers/$id/meta.prev.json")
+        val old = engine.editable(id).put("name", "previous")
+        backup.writeText(old.toString())
+        assertEquals("previous", engine.previousLaunchSettings(id).getString("name"))
+        backup.writeText(old.put("imageId", "other").toString())
+        assertTrue(runCatching { engine.previousLaunchSettings(id) }.isFailure)
+        assertEquals(before, engine.editable(id).toString())
     }
 
     @Test fun legacyMissingMetadataPreservesUnknownReferencesUntilRecheck() = runBlocking {

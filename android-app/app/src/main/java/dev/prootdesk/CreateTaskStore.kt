@@ -103,12 +103,27 @@ class CreateTaskStore(
     @Synchronized
     fun update(id: String, state: String, stage: String, message: String): CreateTask {
         val previous = get(id)
-        require(state in STATES) { "Invalid create task state" }
+        check(previous.state != ARCHIVED) { "Archived create task cannot be updated" }
+        require(state in STATES && state != ARCHIVED) { "Invalid create task state" }
         require(stage in STAGES) { "Invalid create task stage" }
         val next = previous.copy(state = state, stage = stage, message = message.take(MAX_MESSAGE),
             updatedAt = System.currentTimeMillis())
         commit(next)
         return next
+    }
+
+    /** Engine validates the filesystem and obtains local confirmation before archiving. */
+    @Synchronized
+    fun archive(id: String): CreateTask {
+        val previous = get(id)
+        check(previous.state in UNRESOLVED_STATES) { "Create task is not awaiting review" }
+        val archived = previous.copy(
+            state = ARCHIVED,
+            message = "已手动核对并归档（${previous.state}）。仅更新任务记录。",
+            updatedAt = System.currentTimeMillis(),
+        )
+        commit(archived)
+        return archived
     }
 
     @Synchronized
@@ -125,7 +140,7 @@ class CreateTaskStore(
 
     @Synchronized
     fun unresolvedTasks(): List<CreateTask> = records.values.filter {
-        it.state == INTERRUPTED || it.state == CLEANUP_PENDING
+        it.state in UNRESOLVED_STATES
     }.sortedWith(NEWEST_FIRST)
 
     private fun visibleTasks(): List<CreateTask> {
@@ -189,6 +204,7 @@ class CreateTaskStore(
         const val FAILED = "FAILED"
         const val CANCELLED = "CANCELLED"
         const val INTERRUPTED = "INTERRUPTED"
+        const val ARCHIVED = "ARCHIVED"
         const val CLEANUP_PENDING = "CLEANUP_PENDING"
         const val WAITING_IMAGE_LOCK = "waiting-image-lock"
         const val CLONE = "clone"
@@ -197,9 +213,10 @@ class CreateTaskStore(
         const val INTERRUPTED_MESSAGE = "App终止时创建结果待核对；请检查容器列表，不会自动重跑或删除容器"
         private val NEWEST_FIRST = compareByDescending<CreateTask> { it.createdAt }.thenBy { it.id }
         private val ID_PATTERN = Regex("[A-Za-z0-9-]{1,64}")
-        private val STATES = setOf(QUEUED, RUNNING, CANCELLING, SUCCEEDED, FAILED, CANCELLED, INTERRUPTED, CLEANUP_PENDING)
         private val PENDING_STATES = setOf(QUEUED, RUNNING, CANCELLING)
-        private val EVICTABLE_STATES = setOf(SUCCEEDED, FAILED, CANCELLED)
+        private val UNRESOLVED_STATES = setOf(INTERRUPTED, CLEANUP_PENDING)
+        private val EVICTABLE_STATES = setOf(SUCCEEDED, FAILED, CANCELLED, ARCHIVED)
+        private val STATES = PENDING_STATES + UNRESOLVED_STATES + EVICTABLE_STATES
         private val STAGES = setOf(WAITING_IMAGE_LOCK, CLONE, MOUNT_INITIALIZATION, COMMITTED,
             "cancelled", "cleanup-pending", "failed")
 

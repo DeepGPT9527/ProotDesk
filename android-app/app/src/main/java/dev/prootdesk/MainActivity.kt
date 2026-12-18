@@ -76,7 +76,8 @@ internal class UiDrafts : androidx.lifecycle.ViewModel() {
 
 @Composable
 internal fun rememberUiDrafts(): UiDrafts {
-    val owner = LocalLifecycleOwner.current as androidx.lifecycle.ViewModelStoreOwner
+    val owner = LocalLifecycleOwner.current as? androidx.lifecycle.ViewModelStoreOwner
+        ?: return remember { UiDrafts() }
     return remember(owner) { androidx.lifecycle.ViewModelProvider(owner)[UiDrafts::class.java] }
 }
 
@@ -89,6 +90,24 @@ internal fun DiscardChangesDialog(onDiscard: () -> Unit, onContinue: () -> Unit)
         onConfirm = onDiscard, onDismiss = onContinue)
 }
 
+// Exception messages can contain command lines, credentials or private paths.
+internal fun uiCrashSummary(exception: Throwable): String {
+    val frames = exception.stackTrace
+    val trace = (frames.take(3) + frames.filter { it.className.startsWith("dev.prootdesk.") }.take(5))
+        .distinct().joinToString(" <- ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
+    return "UI crash ${exception.javaClass.name} $trace".take(1200)
+}
+
+private class UiCrashHandler(
+    private val engine: Engine,
+    private val previous: Thread.UncaughtExceptionHandler,
+) : Thread.UncaughtExceptionHandler {
+    override fun uncaughtException(thread: Thread, exception: Throwable) {
+        runCatching { engine.clientEvent(uiCrashSummary(exception), true) }
+        previous.uncaughtException(thread, exception)
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(newBase.withAppLanguage())
@@ -99,7 +118,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        setContent { DsTheme { App(Engine.get(this)) } }
+        val engine = Engine.get(this)
+        val main = Thread.currentThread()
+        val previous = main.uncaughtExceptionHandler
+        if (previous != null && previous !is UiCrashHandler) {
+            main.uncaughtExceptionHandler = UiCrashHandler(engine, previous)
+        }
+        setContent { DsTheme { App(engine) } }
     }
 }
 
@@ -209,16 +234,14 @@ fun App(engine: Engine) {
             busy++
             try { op() }
             catch (e: Exception) {
-                if (e is CancellationException) throw e
-                engine.clientEvent("操作失败：${e.javaClass.simpleName}", true)
-                error = e.message ?: e.toString()
+                error = operationFailure(e, "操作失败") { engine.clientEvent(it, true) }
             } finally { busy-- }
         }
     }
     LaunchedEffect(engine) {
         try { withContext(Dispatchers.IO) { McpHost.get(context, engine).restoreIfEnabled() } }
-        catch (_: Exception) {
-            engine.clientEvent("MCP listener restore failed", true)
+        catch (e: Exception) {
+            operationFailure(e, "MCP listener restore failed") { engine.clientEvent(it, true) }
             error = context.getString(R.string.nav_mcp_restore)
         }
     }
@@ -284,9 +307,7 @@ fun App(engine: Engine) {
         scope.launch {
             try { withContext(Dispatchers.IO) { operation() }; onSuccess() }
             catch (e: Exception) {
-                if (e is CancellationException) throw e
-                withContext(Dispatchers.IO) { engine.clientEvent("拉取任务操作失败：${e.javaClass.simpleName}", true) }
-                val message = e.message?.let { JournalStore.sanitize(it) } ?: "拉取任务操作失败"
+                val message = operationFailure(e, "拉取任务操作失败") { engine.clientEvent(it, true) }
                 error = message; onFailure(message)
             } finally { pullActions = pullActions - id }
         }
@@ -428,9 +449,8 @@ fun App(engine: Engine) {
                     pullSubmissions = pullSubmissions + PullInputSubmission(id, input, revision)
                     pull = false; tab = 1
                 } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    withContext(Dispatchers.IO) { engine.clientEvent("创建拉取任务失败：${e.javaClass.simpleName}", true) }
-                    error = e.message?.let { JournalStore.sanitize(it) } ?: context.getString(R.string.action_pull_failed); enqueueError = error
+                    error = operationFailure(e, context.getString(R.string.action_pull_failed)) { engine.clientEvent(it, true) }
+                    enqueueError = error
                 } finally { enqueueBusy = false }
             }
         }, icon = DsIcons.Download, enabled = ref.isNotBlank() && !enqueueBusy)
@@ -485,7 +505,14 @@ fun App(engine: Engine) {
             },
             onCreate = { im ->
                 pullCompletionNotices = emptyList()
-                editImageId = im.id; editContainerId = null; tab = 1
+                val live = engine.images.value.firstOrNull {
+                    it.id == im.id && it.digest == im.digest && it.reference == im.reference
+                }
+                if (live == null) error = context.getString(R.string.ui_target_unavailable)
+                else {
+                    editImageId = live.id
+                    editContainerId = null
+                }
             })
     }
     deletion?.let { d ->

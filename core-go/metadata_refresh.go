@@ -67,42 +67,53 @@ func refreshMetadata(ctx context.Context, imageDir string, commit func(string, s
 	if cfg.Platform != "" && cfg.Platform != "linux/arm64" {
 		return errors.New("only saved linux/arm64 images can refresh metadata")
 	}
-	candidates, err := configuredCandidates(cfg.Image)
-	if err != nil {
-		return err
-	}
 	root := filepath.Join(imageDir, "rootfs")
 	if err = verify(root); err != nil {
 		return err
 	}
-	event("metadata", "Refreshing manifest/config pinned to "+cfg.Digest+"; no layer download")
-	cf, err := pinnedMetadata(ctx, candidates, cfg.Digest)
-	if err != nil {
-		return err
-	}
-	metadata, err := metadataConfig(cfg.Image, cfg.Digest, cf.Config, root)
-	if err != nil {
-		return err
-	}
-	// Preserve existing values (including explicit empty arrays), user overrides
-	// and unknown future JSON fields. Only absent/null basic fields are filled.
-	values := map[string]any{
-		"exposedPorts": metadata.ExposedPorts, "volumes": metadata.Volumes,
-		"platform": "linux/arm64", "env": cf.Config.Env, "entrypoint": cf.Config.Entrypoint,
-		"cmd": cf.Config.Cmd, "workingDir": cf.Config.WorkingDir,
-	}
-	for key, value := range values {
-		raw, ok := fields[key]
-		if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-			encoded, e := json.Marshal(value)
-			if e != nil {
-				return e
-			}
-			fields[key] = encoded
+	var size int64
+	if cfg.ImportedArchive {
+		// A reconstructed manifest is not guaranteed to exist in the source registry.
+		size, err = treeBytes(root)
+		if err != nil {
+			return err
 		}
+		event("metadata", "Recomputing local archive size; retaining imported settings")
+	} else {
+		candidates, err := configuredCandidates(cfg.Image)
+		if err != nil {
+			return err
+		}
+		event("metadata", "Refreshing manifest/config pinned to "+cfg.Digest+"; no layer download")
+		cf, err := pinnedMetadata(ctx, candidates, cfg.Digest)
+		if err != nil {
+			return err
+		}
+		metadata, err := metadataConfig(cfg.Image, cfg.Digest, cf.Config, root)
+		if err != nil {
+			return err
+		}
+		// Preserve existing values (including explicit empty arrays), user overrides
+		// and unknown future JSON fields. Only absent/null basic fields are filled.
+		values := map[string]any{
+			"exposedPorts": metadata.ExposedPorts, "volumes": metadata.Volumes,
+			"platform": "linux/arm64", "env": cf.Config.Env, "entrypoint": cf.Config.Entrypoint,
+			"cmd": cf.Config.Cmd, "workingDir": cf.Config.WorkingDir,
+		}
+		for key, value := range values {
+			raw, ok := fields[key]
+			if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+				encoded, e := json.Marshal(value)
+				if e != nil {
+					return e
+				}
+				fields[key] = encoded
+			}
+		}
+		size = metadata.RootfsBytes
 	}
 	// Rootfs size comes from the existing disk tree, never from downloaded layers.
-	fields["rootfsBytes"], err = json.Marshal(metadata.RootfsBytes)
+	fields["rootfsBytes"], err = json.Marshal(size)
 	if err != nil {
 		return err
 	}

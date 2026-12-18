@@ -350,6 +350,31 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Ds.gutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (current != null || transition || missing) item(key = "state") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (current != null && !transition) {
+                            DsButton("载入上次启动配置", {
+                                saving = true
+                                scope.launch {
+                                    try {
+                                        val old = withContext(Dispatchers.IO) {
+                                            EditorInput.seed(loaded.defaults, engine.previousLaunchSettings(current.id),
+                                                loaded.originalMounts, current.name)
+                                        }
+                                        if (!draft.dirty()) {
+                                            name = old.name
+                                            cmd = old.cmd
+                                            env = old.env
+                                            workdir = old.workdir
+                                            ports = old.ports
+                                            error = null
+                                        }
+                                    } catch (e: Exception) {
+                                        if (e is CancellationException) throw e
+                                        error = "没有可读取的上一份配置，当前配置已保留。"
+                                    } finally { saving = false }
+                                }
+                            }, enabled = !saving && !draft.dirty())
+                            Hint("载入上次保存前的名称、命令、环境变量、工作目录和端口。请核对后保存。挂载和文件保持不变。")
+                        }
                         current?.let { StatusLine(it.state, it.exitCode) }
                         if (transition || missing) Callout(if (missing) "容器已不存在" else "启动/停止期间不能保存", tone = Tone.Danger)
                         else Hint("Cmd / Env 在启动主进程时生效：停止态保存后，下次启动使用；运行中保存需确认停止并重启，当前进程不会即时更新。")

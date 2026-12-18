@@ -234,16 +234,14 @@ fun App(engine: Engine) {
             busy++
             try { op() }
             catch (e: Exception) {
-                if (e is CancellationException) throw e
-                engine.clientEvent("操作失败：${e.javaClass.simpleName}", true)
-                error = e.message ?: e.toString()
+                error = operationFailure(e, "操作失败") { engine.clientEvent(it, true) }
             } finally { busy-- }
         }
     }
     LaunchedEffect(engine) {
         try { withContext(Dispatchers.IO) { McpHost.get(context, engine).restoreIfEnabled() } }
-        catch (_: Exception) {
-            engine.clientEvent("MCP listener restore failed", true)
+        catch (e: Exception) {
+            operationFailure(e, "MCP listener restore failed") { engine.clientEvent(it, true) }
             error = context.getString(R.string.nav_mcp_restore)
         }
     }
@@ -309,9 +307,7 @@ fun App(engine: Engine) {
         scope.launch {
             try { withContext(Dispatchers.IO) { operation() }; onSuccess() }
             catch (e: Exception) {
-                if (e is CancellationException) throw e
-                withContext(Dispatchers.IO) { engine.clientEvent("拉取任务操作失败：${e.javaClass.simpleName}", true) }
-                val message = e.message?.let { JournalStore.sanitize(it) } ?: "拉取任务操作失败"
+                val message = operationFailure(e, "拉取任务操作失败") { engine.clientEvent(it, true) }
                 error = message; onFailure(message)
             } finally { pullActions = pullActions - id }
         }
@@ -453,9 +449,8 @@ fun App(engine: Engine) {
                     pullSubmissions = pullSubmissions + PullInputSubmission(id, input, revision)
                     pull = false; tab = 1
                 } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    withContext(Dispatchers.IO) { engine.clientEvent("创建拉取任务失败：${e.javaClass.simpleName}", true) }
-                    error = e.message?.let { JournalStore.sanitize(it) } ?: context.getString(R.string.action_pull_failed); enqueueError = error
+                    error = operationFailure(e, context.getString(R.string.action_pull_failed)) { engine.clientEvent(it, true) }
+                    enqueueError = error
                 } finally { enqueueBusy = false }
             }
         }, icon = DsIcons.Download, enabled = ref.isNotBlank() && !enqueueBusy)

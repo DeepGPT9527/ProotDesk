@@ -20,16 +20,17 @@ import (
 )
 
 type Config struct {
-	Image        string   `json:"image"`
-	Digest       string   `json:"digest"`
-	Platform     string   `json:"platform"`
-	Env          []string `json:"env"`
-	Entrypoint   []string `json:"entrypoint"`
-	Cmd          []string `json:"cmd"`
-	WorkingDir   string   `json:"workingDir"`
-	ExposedPorts []string `json:"exposedPorts"`
-	Volumes      []string `json:"volumes"`
-	RootfsBytes  int64    `json:"rootfsBytes"`
+	ImportedArchive bool     `json:"importedArchive,omitempty"`
+	Image           string   `json:"image"`
+	Digest          string   `json:"digest"`
+	Platform        string   `json:"platform"`
+	Env             []string `json:"env"`
+	Entrypoint      []string `json:"entrypoint"`
+	Cmd             []string `json:"cmd"`
+	WorkingDir      string   `json:"workingDir"`
+	ExposedPorts    []string `json:"exposedPorts"`
+	Volumes         []string `json:"volumes"`
+	RootfsBytes     int64    `json:"rootfsBytes"`
 }
 
 func event(stage, message string) {

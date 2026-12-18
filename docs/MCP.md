@@ -149,3 +149,9 @@ MCP staging allows **512 MiB per archive**, **1 GiB in total** and **four handle
 Unit and integration tests use temporary stores, synthetic Engine objects and ephemeral loopback listeners. They exercise the tool registry, authorization matrix, lifecycle, permission previews, batch persistence, JSON-RPC validation, cancellation and transfer limits. See [Contributing](../CONTRIBUTING.md) for test commands.
 
 Historical test totals belong to the versions in which they were measured. Local JVM tests do not establish Android foreground-service behavior, device-specific networking, real container execution or acceptance of this candidate. Verify those separately on a device with disposable data.
+
+### Refreshing imported images
+
+For new Docker and OCI archive imports, `image_refresh_metadata` uses the saved `importedArchive` flag to recalculate the local root filesystem size offline. It preserves the digest and launch settings. Registry pulls still refresh against the pinned digest.
+
+Earlier imports lack this flag and may return `MANIFEST_UNKNOWN` if the registry has no matching manifest. Keep the original image and containers. To use offline refresh, import the archive under a separate name.

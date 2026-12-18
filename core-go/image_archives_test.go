@@ -307,6 +307,7 @@ func TestImageArchiveExportImportRoundTripAndIndependentReaders(t *testing.T) {
 					t.Fatal(e)
 				}
 				want := original
+				want.ImportedArchive = true
 				want.Digest = digest.String()
 				if !reflect.DeepEqual(got, want) {
 					t.Fatalf("metadata not preserved: got=%+v want=%+v", got, want)
@@ -314,6 +315,25 @@ func TestImageArchiveExportImportRoundTripAndIndependentReaders(t *testing.T) {
 				entries, e := os.ReadDir(dest)
 				if e != nil || len(entries) != 2 {
 					t.Fatal("archive staging leaked into image", entries, e)
+				}
+				got.RootfsBytes = -1
+				stale, e := json.Marshal(got)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if e = os.WriteFile(filepath.Join(dest, "config.json"), stale, 0600); e != nil {
+					t.Fatal(e)
+				}
+				if e = metadataRefresh(dest); e != nil {
+					t.Fatal(e)
+				}
+				fresh, e := os.ReadFile(filepath.Join(dest, "config.json"))
+				if e != nil {
+					t.Fatal(e)
+				}
+				var refreshed Config
+				if e = json.Unmarshal(fresh, &refreshed); e != nil || !reflect.DeepEqual(refreshed, want) {
+					t.Fatal("offline refresh changed imported configuration", e)
 				}
 				if e = imageImport(archive, dest, ""); e == nil {
 					t.Fatal("image object overwritten")

@@ -10,11 +10,15 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.annotation.PluralsRes
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** Invoked on the service thread. Keep slow listener shutdown and settings writes on IO. */
 internal class NotificationStop(private val scope: CoroutineScope) {
@@ -128,10 +132,74 @@ internal class ForegroundNotification(
     }
 }
 
+/** The caller cancels this block when the last opted-in container stops.
+ * Renew the non-reference-counted lock early, but bound each acquisition in
+ * case the service can no longer process policy changes or run cleanup. */
+internal suspend fun maintainContainerWakeLock(
+    acquire: (Long) -> Unit,
+    release: () -> Unit,
+    wait: suspend (Long) -> Unit = { delay(it) },
+) {
+    val timeoutMs = 10 * 60_000L
+    try {
+        while (currentCoroutineContext().isActive) {
+            acquire(timeoutMs)
+            wait(timeoutMs / 2)
+        }
+    } finally {
+        release()
+    }
+}
+
 class ContainerService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val notificationStop = NotificationStop(serviceScope)
     private val notification = ForegroundNotification(::initialNotification, ::show, ::report)
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var automationObserver: Job? = null
+
+    // A second sync() can be coalesced during promotion. Observe the actual running
+    // containers as well, so policy edits and stops never depend on another start command.
+    private fun observeAutomation(engine: Engine) {
+        if (automationObserver != null) return
+        val settings = engine.lifecycleSettings
+        automationObserver = serviceScope.launch(Dispatchers.Main.immediate) {
+            combine(engine.containers, settings.policies, settings.automationPaused) { rows, _, paused ->
+                paused to settings.keepAwakeInBackground(rows)
+            }.distinctUntilChanged().collectLatest { (_, wanted) ->
+                if (!wanted) {
+                    notification.refresh()
+                    return@collectLatest
+                }
+                try {
+                    val lock = getSystemService(PowerManager::class.java)
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ProotDesk:containers").apply {
+                            setReferenceCounted(false)
+                        }
+                    wakeLock = lock
+                    maintainContainerWakeLock(
+                        acquire = { timeout ->
+                            val first = !lock.isHeld
+                            lock.acquire(timeout)
+                            if (first) notification.refresh()
+                        },
+                        release = ::releaseWakeLock,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    report("后台保持运行失败")
+                    notification.refresh()
+                }
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }.onFailure { report("释放 CPU 唤醒锁失败") }
+        wakeLock = null
+    }
+
     companion object {
         private const val REQUEST_ID = "foregroundRequest"
         private val requests = ForegroundRequests()
@@ -164,6 +232,7 @@ class ContainerService : Service() {
 
     override fun onDestroy() {
         serviceScope.cancel()
+        releaseWakeLock()
         if (Build.VERSION.SDK_INT < 33) runCatching { languagePreferences().unregisterOnSharedPreferenceChangeListener(languageListener) }
         super.onDestroy()
     }
@@ -213,9 +282,13 @@ class ContainerService : Service() {
         val summary = ContainerServiceNotification.summary(
             engine.containers.value, engine.pullTasks.value, engine.upgradeTasks.value, McpHost.notificationStatus(), engine.createTasks.value)
         val localized = withAppLanguage().resources
-        val content = localized.notificationContent(summary) +
-            if (engine.documentTransfers.state.value is DocumentTransfer.Running)
-                "\n" + localized.getString(R.string.notification_document_transfer) else ""
+        val content = listOfNotNull(
+            localized.notificationContent(summary),
+            if (engine.documentTransfers.state.value is DocumentTransfer.Running) localized.getString(R.string.notification_document_transfer) else null,
+            if (engine.lifecycleSettings.available && engine.lifecycleSettings.automationPaused.value) localized.getString(R.string.notification_automation_paused) else null,
+            if (wakeLock?.isHeld == true)
+                localized.getString(R.string.notification_keep_awake) else null,
+        ).joinToString("\n")
         val stopLabel = localized.getString(R.string.notification_stop)
         val notification = Notification.Builder(this, "containers")
             .setSmallIcon(R.drawable.ic_stat_prootdesk)
@@ -247,7 +320,11 @@ class ContainerService : Service() {
         if (intent?.action == "stop") {
             val context = applicationContext
             notificationStop.request(
-                stopMcp = { if (McpHost.isRunning()) McpHost.get(context, Engine.get(context)).stop() },
+                stopMcp = {
+                    val engine = Engine.get(context)
+                    engine.pauseAutomation()
+                    if (McpHost.isRunning()) McpHost.get(context, engine).stop()
+                },
                 stopContainers = { Engine.get(context).stopAll() },
                 report = ::report,
             )
@@ -257,6 +334,8 @@ class ContainerService : Service() {
                 stopped = runCatching { stopSelfResult(startId) }.getOrDefault(false)
             }
             if (!stopped) {
+                runCatching { observeAutomation(Engine.get(applicationContext)) }
+                    .onFailure { report("无法监听容器保活设置") }
                 if (localizedChannel) notification.refresh() else refreshLanguage()
             }
         }

@@ -1,0 +1,32 @@
+<resources>
+    <string name="automation_title">容器自动化</string>
+    <string name="automation_summary">启动策略、后台运行和每日定时任务</string>
+    <string name="automation_containers">容器启动策略</string>
+    <string name="automation_empty">创建或恢复容器后即可配置启动策略。</string>
+    <string name="automation_app_start">打开 ProotDesk 时启动</string>
+    <string name="automation_app_start_summary">每次应用引擎启动时尝试启动此容器。</string>
+    <string name="automation_boot_start">设备重启后启动</string>
+    <string name="automation_boot_summary">Android 解锁后尝试启动。系统可能延迟后台启动。</string>
+    <string name="automation_crash_restart">异常退出后重试</string>
+    <string name="automation_restart_summary">仅对非零退出最多重试三次，间隔 2、5、15 秒。手动停止不会重试。</string>
+    <string name="automation_keep_awake">切到后台时保持运行</string>
+    <string name="automation_awake_summary">仅在此容器运行期间持有临时 CPU 唤醒锁，会增加电量消耗。</string>
+    <string name="automation_schedules">每日定时任务</string>
+    <string name="automation_add">添加每日操作</string>
+    <string name="automation_action_start">启动</string>
+    <string name="automation_action_stop">停止</string>
+    <string name="automation_action_restart">重启</string>
+    <string name="automation_pick_time">选择时间</string>
+    <string name="automation_daily_at">每天 %1$s</string>
+    <string name="automation_save_schedule">保存任务</string>
+    <string name="automation_schedule_summary">按本地时钟运行。设备空闲时 Android 可能延迟任务，不使用精确闹钟。</string>
+    <string name="automation_schedule_enabled">启用此任务</string>
+    <string name="automation_delete_schedule">删除任务</string>
+    <string name="automation_missing_container">容器已删除</string>
+    <string name="automation_unavailable">无法读取自动化设置。自动任务已暂停，请检查设备存储后重启应用。</string>
+    <string name="automation_save_failed">保存设置或更新系统闹钟失败，请核对任务列表和存储空间。</string>
+    <string name="automation_safety">自动化默认关闭。定时操作会在容器锁内重新核对，删除或更换镜像期间会跳过。通知栏的“停止”会暂停自动化并停止运行中的容器，可在本页恢复。Android 可能延迟每日定时操作。</string>
+    <string name="notification_automation_paused">自动化已暂停</string>
+    <string name="automation_resume">恢复自动任务</string>
+    <string name="notification_keep_awake">正在保持选定容器运行</string>
+</resources>

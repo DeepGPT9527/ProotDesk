@@ -2,6 +2,8 @@ package dev.prootdesk
 
 import java.util.Base64
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -13,6 +15,7 @@ import kotlinx.coroutines.launch
 /** Each PTY has its own FIFO. Waiting for one shell must not block another. */
 internal class TerminalChannel(
     private val scope: CoroutineScope,
+    private val writeProtected: suspend (String, String) -> Unit = { _, _ -> throw ProtectedTerminalInputRefused() },
     private val write: suspend (String, String) -> Unit,
 ) {
     val binding = TerminalBinding()
@@ -31,9 +34,10 @@ internal class TerminalChannel(
             check(queues.size < 32) { "终端输入通道繁忙，请稍后再试" }
             val queue = TerminalInputQueue()
             scope.launch {
-                queue.consumeBound { session, text, generation ->
-                    binding.requireCurrent(session, generation)
-                    write(session, text)
+                queue.consumeRequest { request ->
+                    binding.requireCurrent(request.sessionId, request.generation)
+                    if (request.protectedLine) writeProtected(request.sessionId, request.text)
+                    else write(request.sessionId, request.text)
                 }
             }
             queue
@@ -41,7 +45,21 @@ internal class TerminalChannel(
     }
 
     suspend fun send(id: String, text: String, epoch: Long) {
-        queue(id, epoch).submit(id, text, epoch).await()
+        sendQueued(queue(id, epoch).submit(id, text, epoch))
+    }
+
+    suspend fun sendProtected(id: String, text: String, epoch: Long) {
+        require(validProtectedTerminalLine(text))
+        sendQueued(queue(id, epoch).submit(id, text, epoch, protectedLine = true))
+    }
+
+    private suspend fun sendQueued(request: CompletableDeferred<Unit>) {
+        try {
+            request.await()
+        } catch (e: CancellationException) {
+            request.cancel(e)
+            throw e
+        }
     }
 
     @Synchronized fun close() {
@@ -95,7 +113,7 @@ internal class NativeTerminalUiState(private val engine: Engine) {
                 ?: error("终端输入通道繁忙，请稍后再打开新容器终端")
             idle.value.close(); channels.remove(idle.key)
         }
-        return TerminalChannel(scope) { id, text -> engine.sendTerminalInput(id, text) }
+        return TerminalChannel(scope, engine::sendProtectedTerminalLine) { id, text -> engine.sendTerminalInput(id, text) }
             .also { channels[containerId] = it }
     }
     @Synchronized fun connection(id: String): NativeTerminalConnection {
@@ -167,6 +185,7 @@ internal object TerminalTextInput {
 
 /** Renderer cursor is session-local and advances only after a complete valid chunk is consumed. */
 internal class NativeTerminalConnection {
+    val protectedReceipt = ProtectedTerminalReceipt()
     val buffer = BasicTerminalBuffer()
     var after = 0L; private set
     private var ended = false
@@ -258,4 +277,44 @@ internal class TerminalDrafts {
         drafts[id] = get(id).copy(notice = null)
         changed()
     }
+}
+
+/** Engine-owned, per-session state. Never store the protected line in a draft or receipt. */
+internal class ProtectedTerminalReceipt {
+    enum class Status { IDLE, PENDING, ACCEPTED, REFUSED, UNKNOWN }
+    private val current = MutableStateFlow(Status.IDLE)
+    val status = current.asStateFlow()
+
+    fun begin(): Boolean {
+        val old = current.value
+        return old != Status.PENDING && current.compareAndSet(old, Status.PENDING)
+    }
+
+    fun finish(result: Status) {
+        require(result == Status.ACCEPTED || result == Status.REFUSED || result == Status.UNKNOWN)
+        current.compareAndSet(Status.PENDING, result)
+    }
+
+    fun dismiss(result: Status) {
+        if (result != Status.PENDING) current.compareAndSet(result, Status.IDLE)
+    }
+}
+
+internal class ProtectedTerminalInputRefused : IllegalStateException("PTY refused protected input")
+
+/** CR is added by the sender and must fit Linux's canonical line buffer. */
+internal fun validProtectedTerminalLine(value: String) = value.isNotEmpty() && value.length <= 4095 &&
+    value.none { it.isISOControl() } && value.toByteArray().size <= 4095
+
+internal data class TerminalGrid(val rows: Int, val cols: Int)
+
+/** Estimate visible character cells and clamp them to the Engine's PTY ioctl limits. */
+internal fun terminalGridSize(widthPx: Int, heightPx: Int, density: Float, fontScale: Float): TerminalGrid {
+    require(density.isFinite() && density > 0f && fontScale.isFinite() && fontScale > 0f)
+    val scale = fontScale.coerceIn(0.8f, 2.0f)
+    val widthDp = widthPx / density
+    val heightDp = heightPx / density
+    val cols = ((widthDp - 20f).coerceAtLeast(8f) / (8.2f * scale)).toInt().coerceIn(1, 1000)
+    val rows = ((heightDp - 12f).coerceAtLeast(18f) / (18f * scale)).toInt().coerceIn(1, 1000)
+    return TerminalGrid(rows, cols)
 }

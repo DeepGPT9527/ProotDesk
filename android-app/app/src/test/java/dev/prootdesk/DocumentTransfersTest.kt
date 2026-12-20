@@ -48,6 +48,25 @@ class DocumentTransfersTest {
         assertTrue(transfers.finished().cancelled)
     }
 
+    @Test fun cloneStartsInPackingStageAndRetainsItsKindWhenCancelled() = runBlocking {
+        val transfers = DocumentTransfers(this, {}, {})
+        val ready = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        assertTrue(transfers.start(restoring = true, cloned = true) {
+            assertEquals("pack", it.progress.value.stage)
+            ready.complete(Unit)
+            release.await()
+            "copy-id"
+        })
+        ready.await()
+        val running = transfers.state.value as DocumentTransfer.Running
+        assertEquals("pack", running.task.progress.value.stage)
+        assertTrue(running.task.requestCancel())
+        val finished = transfers.finished()
+        assertTrue(finished.cancelled)
+        assertTrue(finished.cloned)
+    }
+
     @Test fun shutdownWaitsForPublicationAndNeverStartsAnotherTask() = runBlocking {
         val transfers = DocumentTransfers(this, {}, {})
         val ready = CompletableDeferred<Unit>()

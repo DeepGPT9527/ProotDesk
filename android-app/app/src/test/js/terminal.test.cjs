@@ -28,7 +28,8 @@ function page(options = {}) {
   const frames = new Map();
   let frameId = 0;
   class Terminal {
-    constructor() {
+    constructor(settings) {
+      this.options = settings;
       if (options.missingTerminal) throw new Error('init');
       term = this; this.rows = options.rows ?? 24; this.cols = options.cols ?? 80;
     }
@@ -95,8 +96,36 @@ function page(options = {}) {
 }
 const encode = text => Buffer.from(text).toString('base64');
 
-test('input queue admission is not actual Engine acknowledgement', () => {
+function interactivePage(options) {
+  const p = page(options);
+  assert.equal(p.api.beginReplay(), true);
+  assert.equal(p.api.endReplay(0), true);
+  return p;
+}
+
+test('input stays disabled from page creation through the final history acknowledgement', () => {
   const p = page();
+  assert.equal(p.term.options.disableStdin, true);
+  p.term.input('early');
+  assert.equal(p.api.key('x'), false);
+  assert.equal(p.api.endReplay(0), false);
+  assert.equal(p.api.ready(), true);
+  p.term.input('still early');
+  assert.equal(p.api.beginReplay(), true);
+  assert.equal(p.api.accept(5, encode('hello'), false), true);
+  assert.equal(p.api.endReplay(0), false);
+  p.term.input('pending');
+  assert.deepEqual(p.inputs, []);
+  assert.deepEqual(p.blockedDrafts, []);
+  p.callbacks[0]();
+  assert.equal(p.api.endReplay(5), true);
+  assert.equal(p.term.options.disableStdin, false);
+  p.term.input('live');
+  assert.deepEqual(p.inputs, [[1, 'live']]);
+});
+
+test('input queue admission is not actual Engine acknowledgement', () => {
+  const p = interactivePage();
   p.term.input('echo 中文\r');
   assert.deepEqual(p.inputs, [[1, 'echo 中文\r']]);
   assert.equal(p.timers.size, 1);
@@ -107,7 +136,7 @@ test('input queue admission is not actual Engine acknowledgement', () => {
 });
 
 test('actual accepted acknowledgement clears pending input without returning a draft', () => {
-  const p = page();
+  const p = interactivePage();
   p.term.input('first\r');
   assert.equal(p.api.inputResult(1, 'accepted'), true);
   assert.equal(p.api.inputResult(1, 'accepted'), false);
@@ -120,7 +149,7 @@ test('actual accepted acknowledgement clears pending input without returning a d
 });
 
 for (const outcome of ['failed', 'unknown']) test(`${outcome} acknowledgement transfers draft once and blocks new sends`, () => {
-  const p = page();
+  const p = interactivePage();
   p.term.input('one\r');
   assert.equal(p.api.inputResult(1, outcome), true);
   assert.equal(p.api.inputResult(1, outcome), false);
@@ -133,7 +162,7 @@ for (const outcome of ['failed', 'unknown']) test(`${outcome} acknowledgement tr
 });
 
 test('expired input ACK is unknown, transfers once, and never replays after reset', () => {
-  const p = page();
+  const p = interactivePage();
   p.term.input('maybe executed\r');
   p.expire(); p.expire();
   assert.deepEqual(p.blockedDrafts, ['maybe executed\r']);
@@ -147,7 +176,7 @@ test('expired input ACK is unknown, transfers once, and never replays after rese
 
 test('rejected or throwing input admission keeps a draft and uses no severe-failure callback', () => {
   for (const options of [{rejectInput:true}, {inputThrows:true}]) {
-    const p = page(options);
+    const p = interactivePage(options);
     p.term.input('first\r'); p.term.input('second\r');
     assert.deepEqual(p.inputs, [[1, 'first\r']]);
     assert.deepEqual(p.blockedDrafts, ['first\r', 'second\r']);
@@ -158,7 +187,7 @@ test('rejected or throwing input admission keeps a draft and uses no severe-fail
 });
 
 test('input draft callback exception retains local ownership and collects exactly once', () => {
-  const p = page({rejectInput:true, rejectBlocked:true});
+  const p = interactivePage({rejectInput:true, rejectBlocked:true});
   p.term.input('first\r'); p.term.input('second\r');
   assert.equal(p.api.takeInputDraft(), 'first\rsecond\r');
   assert.equal(p.api.takeInputDraft(), '');
@@ -166,7 +195,7 @@ test('input draft callback exception retains local ownership and collects exactl
 });
 
 test('missing bridge retains unsent drafts and later bridge recovery never sends them', () => {
-  const p = page({noBridge:true});
+  const p = interactivePage({noBridge:true});
   p.term.input('unsent\r');
   p.context.ProotDeskTerminalBridge = p.host;
   p.api.ready(); p.api.ready();
@@ -176,7 +205,7 @@ test('missing bridge retains unsent drafts and later bridge recovery never sends
 });
 
 test('takeInputDraft aggregates local and pending input in original order', () => {
-  const p = page({rejectBlocked:true});
+  const p = interactivePage({rejectBlocked:true});
   p.term.input('first'); p.term.input('second');
   p.api.inputResult(2, 'unknown');
   p.term.input('third');
@@ -186,7 +215,7 @@ test('takeInputDraft aggregates local and pending input in original order', () =
 });
 
 test('collecting pending drafts cancels timers and late ACKs cannot duplicate ownership', () => {
-  const p = page({rejectBlocked:true});
+  const p = interactivePage({rejectBlocked:true});
   p.term.input('one'); p.term.input('two');
   assert.equal(p.api.inputResult(2, 'unknown'), true);
   assert.equal(p.api.takeInputDraft(), 'onetwo');
@@ -198,7 +227,7 @@ test('collecting pending drafts cancels timers and late ACKs cannot duplicate ow
 });
 
 test('ACK request IDs are positive safe integers, monotonic across reset, and never reused', () => {
-  const p = page();
+  const p = interactivePage();
   for (const id of [0, -1, 1.5, '1', NaN, Number.MAX_SAFE_INTEGER + 1]) assert.equal(p.api.inputResult(id, 'accepted'), false);
   p.term.input('one');
   assert.equal(p.api.inputResult(1, 'other'), false);
@@ -209,14 +238,14 @@ test('ACK request IDs are positive safe integers, monotonic across reset, and ne
 });
 
 test('synchronous test ACK cannot race pending registration', () => {
-  const p = page({syncInputAck:true});
+  const p = interactivePage({syncInputAck:true});
   p.term.input('sync');
   assert.equal(p.timers.size, 0);
   assert.equal(p.api.takeInputDraft(), '');
 });
 
 test('pending request count is bounded and overflow is preserved without a send', () => {
-  const p = page();
+  const p = interactivePage();
   for (let i = 0; i < 32; i++) p.term.input(String(i) + ',');
   p.term.input('overflow');
   assert.equal(p.inputs.length, 32);
@@ -227,13 +256,13 @@ test('pending request count is bounded and overflow is preserved without a send'
 });
 
 test('pending input character budget permits the boundary and preserves oversized chunks', () => {
-  const p = page();
+  const p = interactivePage();
   p.term.input('x'.repeat(262144));
   p.term.input('y');
   assert.equal(p.inputs.length, 1);
   assert.deepEqual(p.blockedDrafts, ['y']);
   assert.equal(p.api.inputResult(1, 'accepted'), true);
-  const q = page();
+  const q = interactivePage();
   const huge = 'z'.repeat(262145);
   q.term.input(huge);
   assert.equal(q.inputs.length, 0);
@@ -348,12 +377,12 @@ test('initialization and fit failures notify severe failure once', () => {
 });
 
 test('page reset does not send input or reset monotonically increasing input IDs', () => {
-  const p = page();
+  const p = interactivePage();
   p.term.input('pending');
   assert.equal(p.api.reset(), true);
   assert.deepEqual(p.inputs, [[1, 'pending']]);
   assert.equal(p.api.takeInputDraft(), 'pending');
-  assert.equal(p.resets(), 1);
+  assert.equal(p.resets(), 2);
 });
 
 test('write admission is not rendering ACK, and duplicate admission never writes twice', () => {
@@ -432,7 +461,7 @@ test('synchronous xterm callbacks complete safely', () => {
 });
 
 test('runtime failure preserves pending and subsequent input without calling Engine again', () => {
-  const p = page();
+  const p = interactivePage();
   p.term.input('pending');
   p.events.error(); p.events.unhandledrejection();
   p.term.input('later');
@@ -457,4 +486,34 @@ test('foreign origin and route never expose terminal API or attach handlers', ()
     assert.deepEqual(p.events, {});
     assert.equal(p.failures(), 0);
   }
+});
+
+
+test('replayed terminal queries, shortcuts and late callbacks cannot send guest input', () => {
+  const p = page();
+  assert.equal(p.api.beginReplay(), true);
+  assert.equal(p.api.accept(12, encode('history'), false), true);
+  p.term.input('\x1b[1;1R');
+  assert.equal(p.api.key('x'), false);
+  assert.equal(p.api.endReplay(12), false);
+  assert.deepEqual(p.inputs, []);
+  p.callbacks[0]();
+  assert.equal(p.api.endReplay(12), true);
+  assert.equal(p.api.key('x'), true);
+  p.term.modes = {applicationCursorKeysMode:true};
+  assert.equal(p.api.key('\x1b[D'), true);
+  assert.deepEqual(p.inputs, [[1, 'x'], [2, '\x1bOD']]);
+  assert.equal(p.api.inputResult(2, 'unknown'), true);
+  assert.equal(p.api.key('y'), false);
+});
+
+test('output gap waits for the previous chunk and clears stale parser state once', () => {
+  const p = page();
+  assert.equal(p.api.accept(3, encode('old'), false), true);
+  assert.equal(p.api.accept(10, encode('new'), true), false);
+  p.callbacks[0]();
+  assert.equal(p.api.accept(10, encode('new'), true), true);
+  assert.equal(p.api.accept(10, encode('new'), true), true);
+  assert.equal(p.resets(), 1);
+  assert.deepEqual(p.writes, ['\r\n[较早终端输出已裁剪]\r\nnew']);
 });

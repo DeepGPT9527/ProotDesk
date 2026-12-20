@@ -296,3 +296,57 @@ func TestTerminalJSONOutputCompletesShortWrites(t *testing.T) {
 		t.Fatalf("incomplete output: ready=%v exit=%v text=%q", ready, exited, transcript.String())
 	}
 }
+
+func TestTerminalProtectedInputChecksEchoWithoutClosingSession(t *testing.T) {
+	h := testTerminal(t, terminalTestShell(t), "-c", `stty echo icanon icrnl; echo VISIBLE; IFS= read -r first
+test "$first" = ok || exit 10
+stty -echo -icanon; echo RAW; IFS= read -r second
+test "$second" = next || exit 11
+stty icanon -echo; echo PRIVATE; IFS= read -r third
+test "$third" = hidden || exit 12
+echo SUCCESS`)
+	for i, stage := range []string{"VISIBLE", "RAW"} {
+		h.until(t, stage)
+		h.send(t, terminalFrame{Type: "protected-input", RequestID: int64(i + 1), DataBase64: "aGlkZGVuDQ=="})
+		e := h.next(t)
+		if e["type"] != "input-refused" || e["requestId"] != float64(i+1) || e["bytes"] != float64(0) {
+			t.Fatalf("expected refusal, got %v", e)
+		}
+		h.input(t, []string{"ok\r", "next\r"}[i])
+	}
+	h.until(t, "PRIVATE")
+	h.send(t, terminalFrame{Type: "protected-input", RequestID: 3, DataBase64: "aGlkZGVuDQ=="})
+	ack := false
+	for {
+		e := h.next(t)
+		switch e["type"] {
+		case "output":
+			data, err := base64.StdEncoding.DecodeString(e["dataBase64"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.text += string(data)
+		case "input-accepted":
+			ack = e["requestId"] == float64(3) && e["bytes"] == float64(7)
+		case "exit":
+			if !ack || e["exitCode"] != float64(0) || !strings.Contains(h.text, "SUCCESS") || strings.Contains(h.text, "hidden") {
+				t.Fatal("protected line was not delivered privately")
+			}
+			return
+		default:
+			t.Fatalf("unexpected PTY event %v", e)
+		}
+	}
+}
+
+func TestTerminalProtectedInputRequiresBoundedAcknowledgedSingleLine(t *testing.T) {
+	for _, data := range []string{"", "\r", "abc", "one\rtwo\r", "a\x7fb\r", "x\x03\r", "a\u0085b\r", string([]byte{0xff, '\r'}), strings.Repeat("z", 4096) + "\r"} {
+		frame, _ := json.Marshal(terminalFrame{Type: "protected-input", RequestID: 1, DataBase64: base64.StdEncoding.EncodeToString([]byte(data))})
+		if _, _, err := terminalDecode(frame); err == nil {
+			t.Fatal("accepted invalid protected input")
+		}
+	}
+	if _, _, err := terminalDecode([]byte(`{"type":"protected-input","dataBase64":"YQ0="}`)); err == nil {
+		t.Fatal("accepted protected input without request ID")
+	}
+}

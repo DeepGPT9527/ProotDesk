@@ -83,13 +83,16 @@
   try {
     const terminalElement = document.getElementById('terminal');
     if (!terminalElement) throw new Error('terminal element missing');
-    const term = new Terminal({cursorBlink:true,fontSize:13,scrollback:5000,convertEol:false,
+    const term = new Terminal({disableStdin:true,cursorBlink:true,fontSize:13,scrollback:5000,convertEol:false,
       theme:{background:'#0c0e10',foreground:'#e9ebed',cursor:'#8cb0ff',cursorAccent:'#0c0e10',selectionBackground:'rgba(140,176,255,0.30)'},
       linkHandler:{activate:()=>{},hover:()=>{},leave:()=>{}}});
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open(terminalElement);
 
+    // The WebView is touchable before Android finishes the page handshake.
+    let replaying = true;
+    let replayStarted = false;
     let highestAcceptedSequence = 0;
     let completedSequence = 0;
     let generation = 0;
@@ -110,7 +113,7 @@
     };
 
     term.onData(data => {
-      if (typeof data !== 'string' || !data) return;
+      if (replaying || typeof data !== 'string' || !data) return;
       const item = {text:data, order:inputOrder++};
       const host = bridge();
       if (failed || inputBlocked || !initialized || !host || typeof host.input !== 'function' ||
@@ -261,6 +264,30 @@
         flushLocalDrafts();
         return true;
       },
+      beginReplay() {
+        replaying = true;
+        term.options.disableStdin = true;
+        if (!this.reset()) return false;
+        replayStarted = true;
+        return true;
+      },
+      endReplay(sequence) {
+        if (!replayStarted || failed || sequence !== highestAcceptedSequence || completedSequence !== sequence) return false;
+        replayStarted = false;
+        replaying = false;
+        term.options.disableStdin = false;
+        term.focus();
+        return true;
+      },
+      key(data) {
+        if (!initialized || failed || inputBlocked || replaying || typeof data !== 'string' || !data) return false;
+        // xterm's native keyboard path uses SS3 for application cursor mode.
+        if (term.modes && term.modes.applicationCursorKeysMode && /^\x1b\[[ABCDHF]$/.test(data)) {
+          data = '\x1bO' + data[2];
+        }
+        term.input(data, true);
+        return !inputBlocked;
+      },
       reset() {
         if (!initialized || failed) return false;
         try {
@@ -305,6 +332,8 @@
           const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
           let output = bytes;
           if (trimmed) {
+            if (pendingWrites.size > 0) return false;
+            term.reset();
             const notice = new TextEncoder().encode('\r\n[较早终端输出已裁剪]\r\n');
             output = new Uint8Array(notice.length + bytes.length);
             output.set(notice, 0);
@@ -333,6 +362,6 @@
     };
 
     initialized = true;
-    if (resize()) term.focus();
+    resize();
   } catch (_) { fail(); }
 })();

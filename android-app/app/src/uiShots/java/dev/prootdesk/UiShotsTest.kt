@@ -361,6 +361,93 @@ class UiShotsTest(private val dark: Boolean) {
         tapLabel("返回目录列表"); settle(); tapText("新建"); shot("27-files-new-dialog")
     }
 
+    @Test fun round15BatchFileDialogs() {
+        world.seedFleet(); app()
+        cardAction("nginx-web", label(R.string.nav_files)); settle(800)
+        tapText(label(R.string.files_select))
+        tapText("etc")
+        shot("round15-batch-selected")
+        listOf(R.string.files_copy, R.string.files_move, R.string.files_archive, R.string.files_delete_selected)
+            .forEachIndexed { index, id ->
+                val button = compose.onNode(hasText(label(id)) and hasClickAction())
+                auto { button.performScrollTo() }
+                button.performClick()
+                settle()
+                shot("round15-batch-dialog-$index")
+                if (id == R.string.files_delete_selected) {
+                    compose.onAllNodes(hasText(label(id)) and hasClickAction()).onLast().assertIsNotEnabled()
+                    tapText(label(R.string.files_batch_delete_ack))
+                    compose.onAllNodes(hasText(label(id)) and hasClickAction()).onLast().assertIsEnabled()
+                }
+                tapText(label(R.string.common_cancel))
+            }
+        tapLabel(label(R.string.files_root))
+        settle(600)
+        compose.onNode(hasText(compose.activity.getString(R.string.files_selected_count, 0, BrowserSelection.MAX_ITEMS))).assertExists()
+        compose.onNode(hasText(label(R.string.files_delete_selected)) and hasClickAction()).assertIsNotEnabled()
+    }
+
+    @Test fun round15RunningCloneDisabled() {
+        world.seedFleet(); app()
+        cardAction("nginx-web", label(R.string.home_more))
+        compose.onNode(hasText(label(R.string.clone_action)) and hasClickAction()).assertIsNotEnabled()
+    }
+
+    @Test fun round15CloneDialog() {
+        world.seedFleet(); app()
+        cardAction("alpine-sandbox", label(R.string.home_more))
+        tapText(label(R.string.clone_action))
+        compose.onNode(hasText("alpine-sandbox-copy")).assertExists()
+        shot("round15-clone")
+        tapText(label(R.string.common_cancel))
+    }
+
+    @Test fun round15StorageAndAutomation() {
+        world.seedFleet(); app()
+        tapLabel(label(R.string.nav_settings))
+        openSetting(R.string.storage_title)
+        settle(600)
+        compose.onNode(hasText(label(R.string.storage_clear_cache))).assertIsNotEnabled()
+        shot("round15-storage")
+        tapLabel(label(R.string.settings_back))
+        openSetting(R.string.automation_title)
+        compose.onAllNodes(hasText(label(R.string.automation_boot_start))).onFirst().assertExists()
+        shot("round15-startup")
+        revealButton(hasText(label(R.string.automation_pick_time)))
+        shot("round15-schedule")
+        val target = hasText("alpine-sandbox")
+        revealButton(target)
+        val button = compose.onNode(target and hasClickAction())
+        val before = button.fetchSemanticsNode().size
+        button.performClick()
+        settle()
+        val selected = button.fetchSemanticsNode()
+        check(selected.config[SemanticsProperties.Selected])
+        check(selected.size == before)
+        shot("round15-schedule-selected")
+    }
+
+    @Test fun round15ProtectedInput() {
+        world.seedFleet(); world.seedTerminal(); app()
+        cardAction("nginx-web", label(R.string.home_terminal)); settle(800)
+        revealButton(hasText("|"))
+        tapText("|")
+        val input = hasContentDescription(label(R.string.term_input_label))
+        tapLabel(label(R.string.term_protected_on))
+        compose.onNode(hasContentDescription(label(R.string.term_emulator_on))).assertIsNotEnabled()
+        val protected = compose.onNode(input).fetchSemanticsNode().config
+        check(protected.contains(SemanticsProperties.Password))
+        check(protected[SemanticsProperties.EditableText].text.isEmpty())
+        check(world.resizedTerminal())
+        compose.onNode(hasText(label(R.string.term_resize_failed))).assertDoesNotExist()
+        revealButton(hasText("Enter"))
+        revealButton(hasText("Esc"))
+        shot("round15-protected")
+        tapLabel(label(R.string.term_protected_off))
+        check(compose.onNode(input).fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "|")
+        compose.onNode(hasContentDescription(label(R.string.term_emulator_on))).assertIsEnabled()
+    }
+
     @Test fun terminal() {
         world.seedFleet(); world.seedTerminal(); app()
         cardAction("nginx-web", label(R.string.home_terminal)); settle(800); shot("28-terminal")

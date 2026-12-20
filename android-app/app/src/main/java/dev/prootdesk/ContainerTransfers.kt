@@ -29,7 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-internal class ContainerTransfers(val backup: (ContainerRecord) -> Unit, val restore: () -> Unit)
+internal class ContainerTransfers(val backup: (ContainerRecord) -> Unit, val clone: (ContainerRecord) -> Unit, val restore: () -> Unit)
 
 internal class ContainerTransferTask(private val job: Job, initialStage: String) {
     private val latest = MutableStateFlow(ContainerTransferProgress(initialStage, 0))
@@ -78,6 +78,8 @@ internal fun rememberContainerTransfers(
     var destinationId by rememberSaveable { mutableStateOf<String?>(null) }
     var source by rememberSaveable { mutableStateOf<Uri?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
+    var cloneTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var cloneName by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(transfer) {
         val result = transfer as? DocumentTransfer.Finished ?: return@LaunchedEffect
         if (!transfers.consume(result)) return@LaunchedEffect
@@ -87,12 +89,24 @@ internal fun rememberContainerTransfers(
         } else {
             result.containerId?.let(onRestored)
             val notice = when {
-                result.cancelled -> if (result.restoring) R.string.restore_cancelled else R.string.backup_cancelled
+                result.cancelled && result.cloned -> R.string.clone_cancelled
+                result.cancelled && result.restoring -> R.string.restore_cancelled
+                result.cancelled -> R.string.backup_cancelled
+                result.cloned -> R.string.clone_done
                 result.restoring -> R.string.restore_done
                 else -> R.string.backup_done
             }
             Toast.makeText(context, notice, Toast.LENGTH_LONG).show()
         }
+    }
+
+    fun startClone(record: ContainerRecord) {
+        val newName = cloneName.trim()
+        val owner = engine
+        val started = transfers.start(restoring = true, cloned = true) { task ->
+            owner.cloneContainer(record.id, newName, onProgress = task::report, progress = task::setStage)
+        }
+        if (!started) onError(context.getString(R.string.transfer_busy))
     }
 
     fun start(uri: Uri, backupId: String? = null) {
@@ -134,6 +148,30 @@ internal fun rememberContainerTransfers(
             }, { prompt = null }, subtitle = record.name,
         )
     }
+    cloneTarget?.let { id ->
+        val invalid = when {
+            cloneName.any { it.isISOControl() } -> R.string.restore_invalid_name
+            containers.any { it.name == cloneName.trim() } -> R.string.restore_duplicate_name
+            else -> null
+        }
+        ConfirmDialog(
+            stringResource(R.string.clone_title), stringResource(R.string.clone_hint),
+            stringResource(R.string.clone_action), {
+                val record = containers.firstOrNull { it.id == id }
+                cloneTarget = null
+                when {
+                    record == null -> onError(context.getString(R.string.clone_failed))
+                    record.state != Status.STOPPED -> onError(context.getString(R.string.clone_stop))
+                    else -> startClone(record)
+                }
+            }, { cloneTarget = null },
+            confirmEnabled = cloneName.isNotBlank() && invalid == null,
+            extra = {
+                DsField(cloneName, { cloneName = it }, stringResource(R.string.restore_name),
+                    mono = true, error = invalid?.let { stringResource(it) })
+            },
+        )
+    }
     source?.let { uri ->
         val invalid = when {
             name.any { it.isISOControl() } -> R.string.restore_invalid_name
@@ -158,6 +196,13 @@ internal fun rememberContainerTransfers(
     }
 
     return ContainerTransfers(
+        clone = { record ->
+            if (record.state != Status.STOPPED) onError(context.getString(R.string.clone_stop))
+            else {
+                cloneTarget = record.id
+                cloneName = "${record.name}-copy"
+            }
+        },
         backup = { record ->
             if (record.state == Status.RUNNING) onError(context.getString(R.string.backup_stop))
             else prompt = record

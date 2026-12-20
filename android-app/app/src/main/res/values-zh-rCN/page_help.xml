@@ -1,7 +1,7 @@
 <resources>
-    <string name="page_terminal_warning">输入框为明文，请勿输入密码。</string>
+    <string name="page_terminal_warning">普通输入框为明文。输入密码前，请先点锁。</string>
     <string name="page_terminal_title">终端使用说明</string>
-    <string name="page_terminal_help">适合执行 Shell 命令和查看日志。vim、top 等全屏程序可能显示不完整。输入由 PTY 回显，命令结果请查看输出。\n\n上滑查看历史时会暂停跟随，发送命令后恢复。即使使用 read -s，输入框仍会显示明文。</string>
+    <string name="page_terminal_help">终端记录支持彩色输出和单行编辑。上滑可暂停跟随，发送命令后恢复。点顶部终端图标切换到全屏模式，可运行 vim、top 等程序，按返回键回到记录。\n\n需要输入密码时，先在可信容器中等待密码提示，再点锁。受保护输入仅在 PTY 关闭回显且按行读取时发送，提交或退出保护模式后清空。</string>
     <string name="page_shell_title">选择 Shell</string>
     <string name="page_mirror_format">HTTPS 域名，每行一个，最多 8 个</string>
     <string name="page_ip_required">至少开启一种协议。</string>

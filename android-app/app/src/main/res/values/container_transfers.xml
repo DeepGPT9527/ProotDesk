@@ -39,4 +39,11 @@
     <string name="restore_review_delete">Permanently remove the incomplete container, its temporary files and %1$d unreferenced sources. Keep %2$d protected sources. Verify your original backup first.</string>
     <string name="restore_review_confirm">Clean up restore files?</string>
     <string name="restore_review_failed">Cleanup was interrupted or the data changed. Check storage and review references again.</string>
+    <string name="clone_action">Clone container</string>
+    <string name="clone_title">Clone container and data</string>
+    <string name="clone_hint">Stop all containers sharing this data. The clone includes the root filesystem, settings, volumes and mapped files. Allow space for the copy and a temporary archive. You can cancel during packing or unpacking. The new container stays stopped.</string>
+    <string name="clone_failed">Cloning failed. Check the source container, mounted data and free space. Review the container list before retrying.</string>
+    <string name="clone_stop">Stop this container and all containers sharing its mounted data first.</string>
+    <string name="clone_done">Container and mounted data cloned as an independent copy.</string>
+    <string name="clone_cancelled">Clone cancelled. The source was not changed. Check the task and container list.</string>
 </resources>

@@ -55,6 +55,13 @@ class EngineTerminalTest {
                 frames.forEach { line ->
                     val frame = JSONObject(line)
                     if (frame.getString("type") == "close") onCloseFrame?.invoke()
+                    if (frame.getString("type") == "resize") onResizeFrame?.invoke()
+                    if (frame.getString("type") == "protected-input") {
+                        val ev = JSONObject().put("stage", "terminal").put("type", "input-refused")
+                            .put("requestId", frame.getLong("requestId")).put("bytes", 0)
+                        producer!!.write((ev.toString() + "\n").toByteArray())
+                        producer.flush()
+                    }
                     if (frame.getString("type") == "input") {
                         inputFlushed.countDown()
                         val id = frame.getLong("requestId")
@@ -86,6 +93,7 @@ class EngineTerminalTest {
         val readerPaused = CountDownLatch(1)
         val pipeClosed = CountDownLatch(1)
         @Volatile var onCloseFrame: (() -> Unit)? = null
+        @Volatile var onResizeFrame: (() -> Unit)? = null
         val resumeReader = CountDownLatch(1)
         var pauseReader = false
         private val gatedInput by lazy {
@@ -166,7 +174,7 @@ class EngineTerminalTest {
         assertEquals("", state.drafts.get("session").text)
         assertTrue(runCatching { state.channel("container") }.isFailure)
     }
-    @Test fun nativeTranscriptRequestsDumbTermWithoutChangingDefaultPtyEnvironment() = runBlocking {
+    @Test fun optionalDumbOverrideDoesNotChangeDefaultXtermEnvironment() = runBlocking {
         engine.start(id)
         assertTrue(runCatching { engine.openTerminal(id, terminalType = "xterm-256color") }.isFailure)
         assertTrue(terminals.isEmpty())
@@ -176,6 +184,46 @@ class EngineTerminalTest {
         val default = engine.openTerminal(id)
         assertEquals("xterm-256color", builds.last().environment()["TERM"])
         engine.closeTerminal(default)
+    }
+    @Test(timeout = 5000) fun cancellingAnInFlightResizeKeepsTheSessionUsable() = runBlocking {
+        engine.start(id)
+        val key = engine.openTerminal(id)
+        val terminal = terminals.single()
+        val resizeStarted = CountDownLatch(1)
+        val releaseResize = CountDownLatch(1)
+        terminal.onResizeFrame = {
+            resizeStarted.countDown()
+            check(releaseResize.await(2, TimeUnit.SECONDS))
+        }
+        val resize = launch(Dispatchers.IO) { engine.resizeTerminal(key, 30, 110) }
+        try {
+            assertTrue(resizeStarted.await(2, TimeUnit.SECONDS))
+            resize.cancel()
+        } finally {
+            releaseResize.countDown()
+        }
+        resize.join()
+        engine.sendTerminalInput(key, "still active\r")
+        assertEquals("RUNNING", engine.terminalSessions.value.single().state)
+        assertEquals(listOf("resize", "input"), terminal.sent.toString("UTF-8").trim().lines().map {
+            JSONObject(it).getString("type")
+        })
+        engine.closeTerminal(key)
+    }
+
+    @Test fun protectedInputRefusalNeverRetriesOrClosesTheSession() = runBlocking {
+        engine.start(id)
+        val key = engine.openTerminal(id)
+        val ex = runCatching { engine.sendProtectedTerminalLine(key, "fixture") }.exceptionOrNull()
+        assertTrue(ex is ProtectedTerminalInputRefused)
+        assertEquals(0L, engine.terminalSessions.value.single().inputAcceptedBytes)
+        engine.sendTerminalInput(key, "ok\r")
+        val sends = terminals.single().sent.toString("UTF-8").trim().lines().map(::JSONObject)
+        assertEquals(listOf("protected-input", "input"), sends.map { it.getString("type") })
+        assertEquals("RUNNING", engine.terminalSessions.value.single().state)
+        assertEquals(3L, engine.terminalSessions.value.single().inputAcceptedBytes)
+        assertEquals("", engine.nativeTerminalUiState.drafts.get(key).text)
+        engine.closeTerminal(key)
     }
     @Test fun nativePtyWrapsIndependentShellWithRuntimeEnvironmentAndUtf8InputFrames() = runBlocking {
         engine.start(id); val session = engine.openTerminal(id, rows = 40, cols = 100)

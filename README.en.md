@@ -4,15 +4,15 @@
 
 ProotDesk runs Linux userspace on Android without root. Pull `linux/arm64` images, create writable containers with PRoot, and manage them through the terminal, files, logs or an optional local MCP server.
 
-**0.0.3 · Android 8.0+ · ARM64 · version code 21 · `dev.prootdesk`**
+**0.0.4 · Android 8.0+ · ARM64 · version code 22 · `dev.prootdesk`**
 
-[Download signed APK](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.3/ProotDesk-0.0.3-final-arm64-release.apk) · [Release and all assets](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.3) · [Test report](docs/VALIDATION-0.0.3.md) · [Report an issue](https://github.com/DeepGPT9527/ProotDesk/issues)
+[Download signed APK](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.4/ProotDesk-0.0.4-final-arm64-release.apk) · [Release and all assets](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.4) · [Test report](docs/VALIDATION-0.0.4.md) · [Report an issue](https://github.com/DeepGPT9527/ProotDesk/issues)
 
-Starting with 0.0.1, GitHub releases use the project signing certificate. Android may reject an in-place upgrade from a self-signed beta or debug build. Back up data outside the app and verify recovery first. Uninstalling removes private app data. See the [device checklist](docs/NATIVE-VALIDATION-0.0.3.md) for outstanding upgrade checks.
+Starting with 0.0.1, GitHub releases use the project signing certificate. Android may reject an in-place upgrade from a self-signed beta or debug build. Back up data outside the app and verify recovery first. Uninstalling removes private app data. See the [device checklist](docs/NATIVE-VALIDATION-0.0.4.md) for outstanding upgrade checks.
 
 ## Verify downloads
 
-Download the signed APK, matching source archive, manifest and [SHA256SUMS](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.3/SHA256SUMS) to one directory. Run `sha256sum -c SHA256SUMS`. This excludes GitHub’s auto-generated source archives. Run `apksigner verify --verbose --print-certs` on the APK and compare its certificate fingerprint with `signing.certificateSHA256` in the manifest. Keep the verified fingerprint for future updates.
+Download the signed APK, matching source archive, manifest and [SHA256SUMS](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.4/SHA256SUMS) to one directory. Run `sha256sum -c SHA256SUMS`. This excludes GitHub’s auto-generated source archives. Run `apksigner verify --verbose --print-certs` on the APK and compare its certificate fingerprint with `signing.certificateSHA256` in the manifest. Keep the verified fingerprint for future updates.
 
 > PRoot shares the phone's kernel and network. It offers no security sandbox. Only run trusted images and start with disposable data.
 
@@ -35,8 +35,8 @@ Cmd is an argument array appended to the image's fixed Entrypoint. A blank value
 
 - **Images.** Pause, resume and retry pulls. Downloads use digest checks and a shared cache. Transfers restart when the server lacks Range support. Removing a task preserves the image and cache. Allow space for extracted images, container copies, archives and upgrades. No automatic cache quota is enforced. [Downloader](docs/DOWNLOADER.md) · [Image archives](docs/IMAGE-ARCHIVES.md)
 - **Network.** Containers share phone ports. Configure each service to listen on an unused port, preferably TCP 1024 or higher. **Open** visits `http://127.0.0.1:PORT` and can remember the selected port. It does not set up NAT, port forwarding or a listener. The IPv4 and IPv6 settings apply only to new image download connections. IPv4 starts enabled and IPv6 disabled. The Android core uses `PROOTDESK_DNS=223.5.5.5`. [Network and proxies](docs/NETWORK.md)
-- **Terminal.** Use an interactive shell for line-oriented work and `exec` in Logs for non-interactive commands. The native terminal starts at 24 rows × 80 columns with `TERM=dumb`. Full-screen apps, styling and automatic resizing are limited. **Input is visible, so never enter passwords.** A PTY acknowledgement confirms receipt of bytes. Check the actual result before retrying after a timeout. [Terminal](docs/TERMINAL.md)
-- **App and background work.** Choose system language, Simplified Chinese or English in Settings. Some screens still include Chinese text. Tap the circled question marks for help. Android may stop foreground services or restrict notifications. The app offers no boot startup, automatic container restart, CPU or memory limits, Docker daemon or API, Dockerfile builds or Docker Compose.
+- **Terminal.** Sessions start in a native color transcript. Switch to xterm.js for full-screen programs and automatic resizing. Ordinary input is visible. Use protected native single-line input for supported password prompts. The PTY must confirm canonical mode with echo disabled before protected input is sent. It is unavailable in interactive mode. [Terminal](docs/TERMINAL.md)
+- **App and background work.** Choose system language, Simplified Chinese or English in Settings. Some screens still include Chinese text. Tap the circled question marks for help. Android may stop foreground services or restrict notifications. Android background restrictions may delay or prevent [opt-in startup, restart and daily actions](docs/AUTOMATION.md). The app has no CPU or memory limits, Docker daemon or API, Dockerfile builds or Docker Compose.
 
 ## Resource usage and recovery
 
@@ -45,6 +45,8 @@ Open **More → Resource usage** on a running container for CPU, resident memory
 ## Backup and upgrades
 
 Stop the container and any other containers writing to the same data. Use the container menu to back up its writable filesystem, configuration and mounted data. Select Restore on the Containers page and enter a new name. The restored container starts in the stopped state with separate copies of its data. Keep the unencrypted archive private.
+
+Version 0.0.4 adds [stopped-container cloning](docs/CONTAINER-BACKUP.md) with mounted data. The file browser can batch copy, move, archive and delete up to 64 entries in one directory. [Storage management](docs/RESOURCE-USAGE.md) reports app-private file usage and offers checked removal of eligible completed image layers. The [round 15 device checks](docs/ROUND15-REPORT.md) covered a 0.0.3 (21) beta build only.
 
 **An exported image is a flattened snapshot of the image root filesystem.** It omits writable container changes and mounted data. Original registry layers and digests are not preserved. Uninstalling or clearing app data removes private storage.
 
@@ -56,7 +58,7 @@ Stop the container and any other containers writing to the same data. Use the co
 
 **The listener, automatic startup and all tool permissions start disabled.** Authentication defaults to no password. Keep `http://127.0.0.1:9108/mcp` for clients on the phone. Configure a token and select the required tools before starting the service. LAN mode uses plaintext HTTP. In passwordless mode, reachable clients may invoke granted tools.
 
-Under **Settings → MCP → Tool permissions**, version 0.0.3 has 56 permissions for 58 tools in 10 groups. New container backup and restore grants default to off even after upgrading a previously fully enabled installation. Container creation, creation status and cancellation share one permission. Clear search to apply a preset globally or to a single group.
+Under **Settings → MCP → Tool permissions**, version 0.0.4 keeps the same 56 permissions for 58 tools in 10 groups as 0.0.3. When upgrading from 0.0.2, container backup and restore permissions default to off even if you enabled all earlier tools. Container creation, creation status and cancellation share one permission. Clear search to apply a preset globally or to a single group.
 
 | Global preset | Tools granted |
 | --- | --- |

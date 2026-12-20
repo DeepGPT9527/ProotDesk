@@ -43,7 +43,6 @@
     <string name="term_new">新会话</string>
     <string name="term_close">关闭会话</string>
     <string name="term_retry">重试打开输入通道</string>
-    <string name="term_limits">基础交互终端：适用于普通 Shell 和日志；不保证 vim、top 等完整全屏 TUI。输入不会本地回显，显示以 PTY 回显为准；输入框始终明文，read -s 等密码交互不受保护，请勿在此输入密码。</string>
     <string name="term_resume">恢复读取输出</string>
     <string name="term_trimmed">输出缓冲已截取较早内容；当前显示从保留范围开始。</string>
     <string name="term_unsupported">输出含基础终端未支持的全屏/光标控制，已按可读文本降级；不会执行剪贴板、链接或设备查询。</string>
@@ -54,6 +53,7 @@
     <string name="term_waiting">等待 PTY 输出…</string>
     <string name="term_input_label">输入文本或命令，发送后回车</string>
     <string name="term_input_hint">输入命令，发送后回车</string>
+    <string name="term_protected_hint">受保护输入</string>
     <string name="term_send">发送并回车</string>
     <string name="term_cancel">取消</string>
     <string name="term_opening_now">正在打开…</string>
@@ -79,4 +79,15 @@
     <string name="term_copy_draft">复制草稿</string>
     <string name="term_copy_unconfirmed">复制未确认的输入</string>
     <string name="term_copy_failed">剪贴板暂时不可用，请稍后再试。</string>
+    <string name="term_protected_on">启用受保护输入</string>
+    <string name="term_protected_off">关闭受保护输入</string>
+    <string name="term_protected_warning">受保护输入会遮住文字，仅在 PTY 关闭回显且按行读取时发送。发送或退出保护模式后清空输入。请确认容器可信。</string>
+    <string name="term_protected_unknown">受保护输入未获确认，正文已清空。请先核对终端状态，避免重复输入。</string>
+    <string name="term_protected_refused">当前 PTY 未满足受保护输入条件，未发送任何字节。请确认密码提示正在按行读取并已关闭回显，再重新输入。</string>
+    <string name="term_protected_length">受保护输入须为不含控制字符的单行文本，限 1 到 4095 个 UTF-8 字节。</string>
+    <string name="term_emulator_on">打开全屏终端</string>
+    <string name="term_emulator_off">返回终端记录</string>
+    <string name="term_emulator_warning">轻触终端即可输入，按键会直接发送给容器。输入密码请返回记录并启用受保护输入。</string>
+    <string name="term_emulator_error">全屏终端加载或渲染失败，已返回终端记录。请检查系统 WebView 后重试。</string>
+    <string name="term_resize_failed">无法调整 PTY 窗口尺寸，请检查会话状态。</string>
 </resources>

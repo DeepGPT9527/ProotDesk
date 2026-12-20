@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -80,7 +82,8 @@ func (w terminalFullWriter) Write(data []byte) (int, error) {
 	return total, nil
 }
 
-type terminalInputAccepted struct {
+type terminalInputReceipt struct {
+	refused   bool
 	requestID int64
 	bytes     int
 }
@@ -112,12 +115,12 @@ func terminalDecode(line []byte) (terminalFrame, []byte, error) {
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			return f, nil, errors.New("requestId must be an integer")
 		}
-		if f.Type != "input" {
+		if f.Type != "input" && f.Type != "protected-input" {
 			return f, nil, errors.New("requestId is only allowed for input")
 		}
 	}
 	switch f.Type {
-	case "input":
+	case "input", "protected-input":
 		if f.Rows != 0 || f.Cols != 0 {
 			return f, nil, errors.New("unexpected input dimensions")
 		}
@@ -127,6 +130,18 @@ func terminalDecode(line []byte) (terminalFrame, []byte, error) {
 		b, err := base64.StdEncoding.Strict().DecodeString(f.DataBase64)
 		if err != nil || len(b) > terminalMaxInput {
 			return f, nil, errors.New("invalid or oversized input base64")
+		}
+		if f.Type == "protected-input" {
+			if f.RequestID <= 0 || len(b) < 2 || len(b) > 4096 || b[len(b)-1] != '\r' {
+				return f, nil, errors.New("invalid protected input")
+			}
+			line := b[:len(b)-1]
+			if !utf8.Valid(line) {
+				return f, nil, errors.New("protected input must be UTF-8")
+			}
+			if bytes.IndexFunc(line, unicode.IsControl) >= 0 {
+				return f, nil, errors.New("control character in protected input")
+			}
 		}
 		return f, b, nil
 	case "resize":
@@ -165,6 +180,22 @@ func terminalOpen(rows, cols int) (*os.File, *os.File, error) {
 		return fail(fmt.Errorf("open real PTY slave: %w", err))
 	}
 	return master, os.NewFile(uintptr(slaveFD), "pty-slave"), nil
+}
+
+// Check the slave settings through the PTY master, immediately before writing.
+// A raw, no-echo shell line editor can echo input itself. Require canonical
+// mode as well, and never try to change a guest program's terminal settings.
+func terminalAcceptsProtectedLine(master *os.File) bool {
+	conn, err := master.SyscallConn()
+	if err != nil {
+		return false
+	}
+	ok := false
+	err = conn.Control(func(fd uintptr) {
+		flags, e := unix.IoctlGetTermios(int(fd), unix.TCGETS)
+		ok = e == nil && flags.Lflag&(unix.ECHO|unix.ICANON) == unix.ICANON && flags.Iflag&unix.ICRNL != 0 && flags.Iflag&unix.IGNCR == 0
+	})
+	return err == nil && ok
 }
 
 func terminalResize(master *os.File, rows, cols int) error {
@@ -250,10 +281,13 @@ func terminalRun(ctx context.Context, rows, cols int, argv []string, input io.Re
 	var workers sync.WaitGroup
 	frames := make(chan terminalFrame, 1)
 	frameErrors := make(chan error, 1)
-	accepted := make(chan terminalInputAccepted, 1)
+	accepted := make(chan terminalInputReceipt, 1)
 	// Only the input worker writes this after cancellation; read after workers.Wait.
-	var finalAccepted *terminalInputAccepted
-	emitAccepted := func(ack terminalInputAccepted) error {
+	var finalAccepted *terminalInputReceipt
+	emitAccepted := func(ack terminalInputReceipt) error {
+		if ack.refused {
+			return emit("input-refused", map[string]any{"requestId": ack.requestID, "bytes": 0})
+		}
 		return emit("input-accepted", map[string]any{"requestId": ack.requestID, "bytes": ack.bytes})
 	}
 	workers.Add(1)
@@ -271,8 +305,15 @@ func terminalRun(ctx context.Context, rows, cols int, argv []string, input io.Re
 				return
 			}
 			switch f.Type {
-			case "input":
-				if _, e = (terminalFullWriter{master}).Write(b); e != nil {
+			case "input", "protected-input":
+				refused := f.Type == "protected-input" && !terminalAcceptsProtectedLine(master)
+				if !refused {
+					_, e = (terminalFullWriter{master}).Write(b)
+				}
+				if f.Type == "protected-input" {
+					clear(b)
+				}
+				if e != nil {
 					select {
 					case frameErrors <- e:
 					case <-ctx.Done():
@@ -280,7 +321,7 @@ func terminalRun(ctx context.Context, rows, cols int, argv []string, input io.Re
 					return
 				}
 				if f.RequestID > 0 {
-					ack := terminalInputAccepted{requestID: f.RequestID, bytes: len(b)}
+					ack := terminalInputReceipt{requestID: f.RequestID, bytes: len(b), refused: refused}
 					select {
 					case accepted <- ack:
 					case <-ctx.Done():

@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         val engine = Engine.get(this)
+        engine.startConfiguredContainers()
         val main = Thread.currentThread()
         val previous = main.uncaughtExceptionHandler
         if (previous != null && previous !is UiCrashHandler) {

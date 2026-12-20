@@ -1,0 +1,32 @@
+<resources>
+    <string name="automation_title">Container automation</string>
+    <string name="automation_summary">Startup, background operation and daily schedules</string>
+    <string name="automation_containers">Container startup policy</string>
+    <string name="automation_empty">Create or restore a container to configure its startup policy.</string>
+    <string name="automation_app_start">Start when ProotDesk opens</string>
+    <string name="automation_app_start_summary">Starts this container once when the application engine opens.</string>
+    <string name="automation_boot_start">Start after device reboot</string>
+    <string name="automation_boot_summary">Starts after Android unlocks. Android may delay background startup.</string>
+    <string name="automation_crash_restart">Retry after unexpected exit</string>
+    <string name="automation_restart_summary">Retries non-zero exits up to three times, after 2, 5 and 15 seconds. Manual stop never retries.</string>
+    <string name="automation_keep_awake">Keep running while in background</string>
+    <string name="automation_awake_summary">Holds a temporary CPU wake lock only while this container is running. Uses more battery.</string>
+    <string name="automation_schedules">Daily schedules</string>
+    <string name="automation_add">Add a daily action</string>
+    <string name="automation_action_start">Start</string>
+    <string name="automation_action_stop">Stop</string>
+    <string name="automation_action_restart">Restart</string>
+    <string name="automation_pick_time">Choose time</string>
+    <string name="automation_daily_at">Every day at %1$s</string>
+    <string name="automation_save_schedule">Save schedule</string>
+    <string name="automation_schedule_summary">Runs locally at the chosen wall-clock time. Android may delay it while idle. Exact alarms are not used.</string>
+    <string name="automation_schedule_enabled">Schedule enabled</string>
+    <string name="automation_delete_schedule">Delete schedule</string>
+    <string name="automation_missing_container">Container removed</string>
+    <string name="automation_unavailable">Could not read automation settings. Automatic actions are paused. Check storage and restart ProotDesk.</string>
+    <string name="automation_save_failed">Could not save settings or update Android alarms. Check the task list and device storage.</string>
+    <string name="automation_safety">Automation is off by default. Scheduled actions are rechecked under the container lock and skipped during removal or image upgrade. Notification Stop pauses automatic actions and stops running containers. Resume them on this page. Daily schedules do not guarantee exact timing on Android.</string>
+    <string name="notification_automation_paused">Automation paused</string>
+    <string name="automation_resume">Resume automatic actions</string>
+    <string name="notification_keep_awake">Keeping selected containers awake</string>
+</resources>

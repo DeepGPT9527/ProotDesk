@@ -1,0 +1,30 @@
+<resources>
+    <string name="storage_title">存储管理</string>
+    <string name="storage_summary">查看容器、镜像与数据占用</string>
+    <string name="storage_total">设备与应用空间</string>
+    <string name="storage_available">设备可用空间</string>
+    <string name="storage_app">ProotDesk 占用空间</string>
+    <string name="storage_explanation">按私有文件目录中可读取的文件大小估算。共享硬链接只计一次，不跟随符号链接。</string>
+    <string name="storage_containers">容器</string>
+    <string name="storage_images">镜像</string>
+    <string name="storage_volumes">数据卷</string>
+    <string name="storage_mappings">映射来源</string>
+    <string name="storage_cache">下载缓存</string>
+    <string name="storage_other">设置、任务与恢复记录</string>
+    <string name="storage_more_entries">另有 %1$d 项</string>
+    <string name="storage_protection">容器、镜像、数据卷、映射、备份及恢复记录不会被此页清理。</string>
+    <string name="storage_cleanup">可清理空间</string>
+    <string name="storage_cleanup_hint">仅清理已下载完成且未被待续传任务引用的镜像层。保留续传分块和锁文件。</string>
+    <string name="storage_clear_cache">清理缓存</string>
+    <string name="storage_clear_title">清除镜像下载缓存？</string>
+    <string name="storage_clear_confirm">将移除 %1$d 个已完成的缓存文件，合计 %2$s。后续拉取可能需要重新下载。清理前会再次核对清单。</string>
+    <string name="storage_clear_done">已移除 %1$s 缓存文件</string>
+    <string name="storage_read_failed">无法读取应用存储用量</string>
+    <string name="storage_loading">读取中</string>
+    <string name="storage_refresh">重新统计</string>
+    <string name="storage_incomplete">部分路径不可读取或在扫描时发生变化，统计可能偏小。</string>
+    <string name="storage_files">可清理缓存（%1$d 项）</string>
+    <string name="storage_busy">下载任务正在使用缓存，请在任务结束后重试。</string>
+    <string name="storage_changed">缓存发生变化或无法安全核对，已停止清理。请检查剩余缓存并重新统计。</string>
+    <string name="storage_clear_failed">未能清理全部缓存，请核对剩余文件后重试。</string>
+</resources>

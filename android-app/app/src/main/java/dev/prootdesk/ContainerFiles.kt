@@ -15,7 +15,7 @@ internal const val FILE_LIST_MAX_LIMIT = 500
 
 // Public DTOs contain guest paths only; never expose resolved Android host paths.
 data class ContainerFileEntry(val name: String, val path: String, val kind: String, val size: Long,
-    val mode: String, val modifiedMs: Long, val mounted: Boolean)
+    val mode: String, val modifiedMs: Long, val mounted: Boolean, internal val identity: String = "")
 data class ContainerFileListing(val path: String, val entries: List<ContainerFileEntry>, val total: Int, val nextOffset: Int?, val skippedNonUtf8: Int = 0)
 data class FileReadResult(val dataBase64: String, val text: String?, val size: Long, val sha256: String, val truncated: Boolean)
 

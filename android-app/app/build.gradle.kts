@@ -5,7 +5,7 @@ val uiShots = providers.gradleProperty("uiShots").isPresent
 android {
  namespace = "dev.prootdesk"
  compileSdk = 34
- defaultConfig { applicationId = "dev.prootdesk"; minSdk = 26; targetSdk = 34; versionCode = 21; versionName = "0.0.3"; ndk { abiFilters += "arm64-v8a" } }
+ defaultConfig { applicationId = "dev.prootdesk"; minSdk = 26; targetSdk = 34; versionCode = 22; versionName = "0.0.4"; ndk { abiFilters += "arm64-v8a" } }
  buildTypes { getByName("debug") { applicationIdSuffix = ".beta" } }
  buildFeatures { compose = true; buildConfig = true }
  composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }

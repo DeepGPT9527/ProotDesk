@@ -1,0 +1,11 @@
+{
+  "version": "0.0.4",
+  "versionCode": 22,
+  "localCandidateApkSha256": "ebe7bc34493f87a6e01643c30a99125bd88d180749a680bb389033c426fc1bd3",
+  "debuggable": false,
+  "goTopLevel": {"passed": 152, "failed": 0, "skipped": 2},
+  "terminalJs": {"passed": 34, "failed": 0, "skipped": 0},
+  "uiShots": {"passed": 24, "failed": 0, "skipped": 0, "screenshots": 52},
+  "lintDebug": {"errors": 0, "warnings": 30},
+  "jvm": {"suites": 75, "passed": 1235, "failed": 0, "skipped": 0}
+}

@@ -28,6 +28,7 @@ BASE_FILES = {
     '.github/pull_request_template.md',
     'docs/screenshots/overview-zh.png', 'docs/screenshots/overview-en.png',
     'docs/screenshots/restore-progress-zh.png', 'docs/screenshots/recovery-zh.png',
+    'docs/screenshots/file-selection-zh.png', 'docs/screenshots/daily-action-zh.png', 'docs/screenshots/clone-zh.png',
     'android-app/gradlew', 'android-app/gradlew.bat', 'android-app/gradle.properties',
     'android-app/gradle/wrapper/gradle-wrapper.jar', 'android-app/gradle/wrapper/gradle-wrapper.properties',
     'android-app/settings.gradle.kts', 'android-app/build.gradle.kts', 'android-app/app/build.gradle.kts',
@@ -39,10 +40,11 @@ BASE_FILES = {
 } | {f'docs/{name}.md' for name in ('DOWNLOADER', 'UPGRADES', 'IMAGE-ARCHIVES', 'NETWORK',
                                     'TERMINAL', 'FILES', 'MCP', 'DESIGN', 'CONTAINER-BACKUP',
                                     'DIAGNOSTICS', 'RESOURCE-USAGE', 'STABILITY', 'TODO-ROUND4',
-                                    'MCP-ROUND4', 'ROUND12-REPORT', 'ROUND13-REPORT', 'ROUND14-REPORT')}
+                                    'AUTOMATION', 'MCP-ROUND4', 'ROUND12-REPORT', 'ROUND13-REPORT', 'ROUND14-REPORT',
+                                    'ROUND15-REPORT')}
 
 # The changelog and validation reports link to earlier releases in the source archive.
-for previous in ('0.0.1-beta', '0.0.1', '0.0.2'):
+for previous in ('0.0.1-beta', '0.0.1', '0.0.2', '0.0.3'):
     BASE_FILES.update(f'docs/{kind}-{previous}.md' for kind in ('RELEASE', 'VALIDATION', 'NATIVE-VALIDATION'))
     BASE_FILES.add(f'docs/TEST-SUMMARY-{previous}.json')
 

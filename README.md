@@ -13,13 +13,13 @@
 </p>
 
 <p align="center">
-  <code>0.0.3</code> · <code>Android 8.0 及以上</code> · <code>ARM64</code> · <code>dev.prootdesk</code>
+  <code>0.0.4（22）</code> · <code>Android 8.0 及以上</code> · <code>ARM64</code> · <code>dev.prootdesk</code>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.3/ProotDesk-0.0.3-final-arm64-release.apk">下载</a></strong> &nbsp;·&nbsp;
-  <a href="https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.3">发行说明</a> &nbsp;·&nbsp;
-  <a href="docs/VALIDATION-0.0.3.md">测试记录</a> &nbsp;·&nbsp;
+  <strong><a href="https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.4/ProotDesk-0.0.4-final-arm64-release.apk">下载</a></strong> &nbsp;·&nbsp;
+  <a href="https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.4">发行说明</a> &nbsp;·&nbsp;
+  <a href="docs/VALIDATION-0.0.4.md">测试记录</a> &nbsp;·&nbsp;
   <a href="https://github.com/DeepGPT9527/ProotDesk/issues">反馈问题</a>
 </p>
 
@@ -40,20 +40,24 @@
   [网络与代理](docs/NETWORK.md)
 
 - **终端**<br>
-  适合普通 Shell 与日志。初始 24×80、`TERM=dumb`，不保证全屏程序正常显示。**输入框始终明文，请勿输入密码。**<br>
-  [终端说明](docs/TERMINAL.md)
+  默认打开原生彩色终端记录，可切换至 xterm.js 交互模式运行全屏程序。**普通输入框为明文，请勿输入密码。** 受保护的单行输入仅在原生模式下可用，适用条件见[终端说明](docs/TERMINAL.md)。
 
 - **资源与诊断**<br>
   运行中容器的「更多」菜单可查看 [CPU、内存和进程数](docs/RESOURCE-USAGE.md)。异常退出后可核对任务、查看日志或[预览诊断摘要](docs/DIAGNOSTICS.md)。
 
+- **容器自动化**<br>
+  可按容器设置[启动策略、异常退出重试和每日任务](docs/AUTOMATION.md)，默认关闭。Android 后台限制可能延迟或阻止执行。
+
 - **不支持**<br>
-  Docker daemon / API、Dockerfile 构建、Compose、开机自启、CPU 或内存限额。后台运行受系统限制。
+  Docker daemon / API、Dockerfile 构建、Compose、CPU 或内存限额。
 
 ## 备份与升级
 
 备份和恢复按阶段显示字节进度。应用进程存活时，切换应用或旋转屏幕后仍可查看同一任务。若应用意外退出，请先到「设置 → 数据卷」核对结果，再决定是否重试。
 
 停止容器及共享数据的其他容器，在「更多」中选择「备份容器和数据」。在容器页选择「恢复」，输入新名称。备份未加密，请妥善保存。[操作和限制](docs/CONTAINER-BACKUP.md)
+
+0.0.4 可从停止的容器[克隆独立副本](docs/CONTAINER-BACKUP.md)，并对当前目录最多 64 项执行复制、移动、归档或删除。[存储管理](docs/RESOURCE-USAGE.md)可查看容器和卷的用量、清理下载缓存。[第十五轮真机复测](docs/ROUND15-REPORT.md)使用 0.0.3（21）开发包，未覆盖 0.0.4 正式包。
 
 > **卸载应用或清除应用数据会删除全部私有数据；**<br>
 > 镜像导出只是根文件系统的扁平快照，不含可写层、数据卷和映射内容。
@@ -68,7 +72,7 @@
 
 新安装时**服务、自动启动和工具权限全部关闭**，认证默认免密。
 
-0.0.3 新增 `container_backup` 和 `container_restore`，升级后这两项权限也默认关闭。备份可读取全部挂载内容。即使只开放读取，也请限制为可信客户端。见 [MCP 使用说明](docs/MCP.md)。
+0.0.4 沿用 58 个工具和 56 项权限。从 0.0.2 升级时，`container_backup` 和 `container_restore` 默认关闭。备份可读取全部挂载内容。即使只开放读取，也请限制为可信客户端。见 [MCP 使用说明](docs/MCP.md)。
 
 默认地址 `http://127.0.0.1:9108/mcp`，只供同设备客户端使用；局域网模式为**明文 HTTP**，免密时能连接的客户端可能调用已授权工具。
 

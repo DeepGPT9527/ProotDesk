@@ -42,10 +42,10 @@
     <string name="settings_isolation_note">proot is not a security sandbox. Do not run untrusted images. There is no privilege isolation or limit on CPU or memory use.</string>
     <string name="settings_persistence">Persistent data</string>
     <string name="settings_persistence_note">Working directories are separate from persistent data sources. Existing /data is preserved. You can mount files and directories. Deleting a container keeps its volumes and mount sources by default. Uninstalling the app erases all its data.</string>
-    <string name="settings_terminal">Native terminal</string>
-    <string name="settings_terminal_note">The native terminal uses a real PTY for long-running sessions. It handles a limited set of control sequences and displays styled text as plain text. Sessions currently start at 24×80 (rows × columns). Full-screen TUIs and automatic resizing may not work. The input field shows what you type in plain text. Do not enter passwords.</string>
+    <string name="settings_terminal">Terminal</string>
+    <string name="settings_terminal_note">The native transcript supports colors and line editing. Full terminal mode uses bundled xterm.js in a local WebView and fits the visible area. For passwords, use protected input at a password prompt in a trusted guest.</string>
     <string name="settings_background">Background tasks</string>
-    <string name="settings_background_note">Leaving the terminal or web view keeps Engine tasks running. Android or the device manufacturer’s software may still stop the process. Startup on boot, automatic restarts, Compose and general-purpose backups are unavailable.</string>
+    <string name="settings_background_note">Tasks continue after leaving the terminal or web view. Container automation can start containers after a reboot, retry failed processes and run daily actions. Android or device policies may delay tasks or stop the process.</string>
     <string name="settings_disk">Disk space</string>
     <string name="settings_disk_note">Each image pull can unpack up to 8 GiB and 500,000 entries. Creating a container copies the rootfs. Data copies made during upgrades also take up space. Image archives do not back up volume data.</string>
 </resources>

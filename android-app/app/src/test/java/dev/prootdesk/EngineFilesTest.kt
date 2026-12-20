@@ -33,6 +33,7 @@ class EngineFilesTest {
     private var blocked: P? = null
     private var skippedNonUtf8: Int? = null
     private var duplicateListingPath = false
+    private var batchError: JSONObject? = null
     private val entered = CountDownLatch(1)
     private var digest = "sha256:" + "a".repeat(64)
     private class C(private val home: File, private val cache: File, native: File) : ContextWrapper(null) {
@@ -79,6 +80,17 @@ class EngineFilesTest {
         val guest = a[3]; val result = JSONObject().put("stage", "fs").put("type", operation).put("path", guest)
         try {
             when (operation) {
+                "batch" -> {
+                    val selection = JSONObject(File(guest).readText())
+                    assertEquals("copy", selection.getString("action"))
+                    assertEquals("/etc", selection.getString("target"))
+                    val entries = selection.getJSONArray("entries")
+                    assertEquals("/file", entries.getJSONObject(0).getString("path"))
+                    assertEquals(hash("/file".toByteArray()), entries.getJSONObject(0).getString("identity"))
+                    assertFalse(selection.getBoolean("recursive"))
+                    batchError?.let { return P(it.toString() + "\n", 1) }
+                    result.put("completed", entries.length())
+                }
                 "list" -> {
                     val offset = a[4].toInt(); val limit = a[5].toInt(); val directory = host(guest)
                     require(directory.isDirectory); val names = directory.listFiles()!!.map { it.name }.toMutableSet()
@@ -87,6 +99,7 @@ class EngineFilesTest {
                     sorted.drop(offset).take(limit).forEach { name ->
                         val path = if (guest == "/") "/$name" else "$guest/$name"; val file = host(path)
                         entries.put(JSONObject().put("name", name).put("path", path).put("kind", if (file.isDirectory) "directory" else "file").put("size", if (file.isFile) file.length() else 0)
+                            .put("identity", hash(path.toByteArray()))
                             .put("mode", "0644").put("modifiedMs", file.lastModified()).put("mounted", mounts.any { path == it.getString("target") || path.startsWith(it.getString("target") + "/") }))
                     }
                     skippedNonUtf8?.let { result.put("skippedNonUtf8", it) }
@@ -129,6 +142,21 @@ class EngineFilesTest {
         engine = Engine(C(home, temp.newFolder(), native), ::launch) {}; id = engine.create(engine.pull("fixture:latest"), "file fixture")
     }
     @After fun cleanup() = runBlocking { processes.forEach { it.failKill = false; it.finish(137) }; engine.shutdown() }
+
+    @Test fun batchUsesOnePrivateRequestAndReportsConfirmedItemsOnFailure() = runBlocking {
+        val entries = engine.listContainerFiles(id).entries
+        val selected = listOf("file", "binary").map { name -> entries.single { it.name == name } }
+        engine.batchContainerFiles(id, selected, BatchAction.COPY, "/etc")
+        assertTrue(File(home, "transfers").listFiles().orEmpty().isEmpty())
+        batchError = JSONObject().put("stage", "fs").put("type", "error").put("completed", 1)
+            .put("message", "/private/example: no space left on device")
+        val failure = runCatching { engine.batchContainerFiles(id, selected, BatchAction.COPY, "/etc") }.exceptionOrNull()
+        assertTrue(failure is BatchFileFailure)
+        assertEquals(1, (failure as BatchFileFailure).completed)
+        assertEquals(R.string.files_space, failure.hint)
+        assertTrue(File(home, "transfers").listFiles().orEmpty().isEmpty())
+        assertEquals(2, builds.count { it.command()[1] == "fs-batch" })
+    }
     @Test fun listPaginationReadFullHashAndInvalidUtf8MatchPublicContractWithoutHostPaths() = runBlocking {
         val first = engine.listContainerFiles(id, limit = 1); assertEquals(1, first.entries.size); assertEquals(1, first.nextOffset)
         val rest = engine.listContainerFiles(id, offset = first.nextOffset!!); assertEquals(first.total - 1, rest.entries.size)

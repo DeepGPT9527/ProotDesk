@@ -59,6 +59,11 @@ class EngineTransferTest {
     private fun launch(pb: ProcessBuilder): Process {
         builders.add(pb); val a = pb.command()
         return when (a[1]) {
+            "container-backup" -> {
+                assertEquals(File(a[2]).canonicalPath, a[2])
+                File(a[3]).writeBytes("single private clone archive".toByteArray())
+                P(0)
+            }
             "container-restore" -> {
                 unpackError?.let { return P(1, JSONObject().put("stage", "error").put("message", it).toString()) }
                 val root = File(a[3])
@@ -119,6 +124,60 @@ class EngineTransferTest {
         assertTrue(engine.images.value.isEmpty())
         assertTrue(runCatching { engine.restoreContainer(uri, "copy") }.isFailure)
         assertTrue(File(home, "transfers").list()!!.isEmpty())
+    }
+
+    @Test fun cloneUsesOnePrivateArchiveAndCreatesStoppedIndependentMountedData() = runBlocking {
+        val sourceId = engine.restoreContainer(uri, "source")
+        val source = engine.configuredMounts(sourceId)
+        assertEquals(Status.STOPPED, engine.containers.value.single().state)
+        val stages = mutableListOf<String>()
+        val cloneId = engine.cloneContainer(sourceId, "source-copy", onProgress = {
+            stages.add(it.stage)
+        })
+        assertEquals(listOf(Status.STOPPED, Status.STOPPED), engine.containers.value.map { it.state })
+        assertEquals(listOf("source", "source-copy"), engine.containers.value.map { it.name }.sorted())
+        val clone = engine.configuredMounts(cloneId)
+        assertEquals(source.size, clone.size)
+        assertEquals(source.map { it.target }, clone.map { it.target })
+        assertEquals(clone[0].sourceId, clone[1].sourceId)
+        assertNotEquals(source[0].sourceId, clone[0].sourceId)
+        assertNotEquals(source[2].sourcePath, clone[2].sourcePath)
+        File(home, "mapping-root/${clone[2].sourcePath}").writeText("clone changed")
+        assertEquals("single", File(home, "mapping-root/${source[2].sourcePath}").readText())
+        val sourceVolume = File(home, "volumes/${source[0].sourceId}/item")
+        val cloneVolume = File(home, "volumes/${clone[0].sourceId}/item")
+        assertEquals("snapshot", cloneVolume.readText())
+        sourceVolume.writeText("source changed")
+        assertEquals("snapshot", cloneVolume.readText())
+        val backup = builders.single { it.command()[1] == "container-backup" }.command()
+        val restore = builders.last { it.command()[1] == "container-restore" }.command()
+        assertEquals(backup[3], restore[2])
+        assertEquals(File(home, "transfers/restore-$cloneId/backup").canonicalPath, restore[2])
+        assertEquals(listOf("pack", "unpack", "publish"), stages.distinct())
+        assertTrue(File(home, "transfers").list()!!.isEmpty())
+    }
+
+    @Test fun cloneRejectsDuplicateNameBeforePacking() = runBlocking {
+        val sourceId = engine.restoreContainer(uri, "source")
+        val failure = runCatching { engine.cloneContainer(sourceId, " source ") }.exceptionOrNull()
+        assertTrue(failure is RestoreNameConflict)
+        assertFalse(builders.any { it.command()[1] == "container-backup" })
+        assertTrue(File(home, "transfers").list()!!.isEmpty())
+    }
+
+    @Test fun cancelledCloneDoesNotChangeSourceOrPublishCopy() = runBlocking {
+        val sourceId = engine.restoreContainer(uri, "source")
+        try {
+            engine.cloneContainer(sourceId, "cancelled-copy") {
+                if (it == "publish") throw CancellationException("cancel")
+            }
+            fail("clone should have been cancelled before publication")
+        } catch (_: CancellationException) {}
+        assertEquals(listOf("source"), engine.containers.value.map { it.name })
+        assertEquals(Status.STOPPED, engine.containers.value.single().state)
+        assertTrue(engine.restoreReviews.value.isEmpty())
+        assertTrue(File(home, "transfers").list()!!.isEmpty())
+        assertEquals(0, engine.activityCount())
     }
 
     @Test fun pickerRestoreResolvesAndroidUserAliasForBothCorePaths() = runBlocking {

@@ -25,9 +25,10 @@ type fsEntry struct {
 	Mode       string `json:"mode"`
 	ModifiedMs int64  `json:"modifiedMs"`
 	Mounted    bool   `json:"mounted"`
+	Identity   string `json:"identity"`
 }
 
-func fsEntryFor(r *fsNode) fsEntry {
+func (n *fsNamespace) entryFor(r *fsNode) fsEntry {
 	k := "file"
 	switch r.stat.Mode & unix.S_IFMT {
 	case unix.S_IFDIR:
@@ -35,7 +36,20 @@ func fsEntryFor(r *fsNode) fsEntry {
 	case unix.S_IFLNK:
 		k = "symlink"
 	}
-	return fsEntry{Name: path.Base(r.guest), Path: r.guest, Kind: k, Size: r.stat.Size, Mode: fmt.Sprintf("%04o", r.stat.Mode&07777), ModifiedMs: r.stat.Mtim.Sec*1000 + r.stat.Mtim.Nsec/1000000, Mounted: r.fence >= 0 || r.virtual}
+	// Bind the listing to this object and its mount, even when another mount
+	// exposes a hard link to the same file. Never send host paths to the UI.
+	source, target, root := n.Rootfs, "/", n.stat
+	if r.fence >= 0 {
+		m := &n.Mounts[r.fence]
+		source, target, root = m.Source, m.Target, m.stat
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%d:%d:%d:%d:%d:%d:%d:%d",
+		source, target, root.Dev, root.Ino, r.stat.Dev, r.stat.Ino,
+		r.stat.Ctim.Sec, r.stat.Ctim.Nsec, r.stat.Mtim.Sec, r.stat.Mtim.Nsec)
+	return fsEntry{Name: path.Base(r.guest), Path: r.guest, Kind: k, Size: r.stat.Size,
+		Mode: fmt.Sprintf("%04o", r.stat.Mode&07777), ModifiedMs: r.stat.Mtim.Sec*1000 + r.stat.Mtim.Nsec/1000000,
+		Mounted: r.fence >= 0 || r.virtual, Identity: hex.EncodeToString(h.Sum(nil))}
 }
 func (n *fsNamespace) list(p string, offset, limit int) (map[string]any, error) {
 	if offset < 0 || limit < 1 || limit > 500 {
@@ -106,11 +120,10 @@ func (n *fsNamespace) list(p string, offset, limit int) (map[string]any, error) 
 		if e != nil {
 			return nil, e
 		}
-		entry := fsEntryFor(node)
-		node.close()
 		if i >= offset && i-offset < limit {
-			entries = append(entries, entry)
+			entries = append(entries, n.entryFor(node))
 		}
+		node.close()
 	}
 	var next any
 	if offset < len(ordered) && limit < len(ordered)-offset {
@@ -474,6 +487,10 @@ func (n *fsNamespace) rename(from, to string) (map[string]any, error) {
 		return nil, e
 	}
 	defer b.close()
+	return n.renameNodes(a, b)
+}
+func (n *fsNamespace) renameNodes(a, b *fsNode) (map[string]any, error) {
+	var e error
 	if e = n.mutable(a); e != nil {
 		return nil, e
 	}
@@ -518,6 +535,10 @@ func (n *fsNamespace) delete(p string, recursive bool) (map[string]any, error) {
 		return nil, e
 	}
 	defer r.close()
+	return n.deleteNode(r, recursive)
+}
+func (n *fsNamespace) deleteNode(r *fsNode, recursive bool) (map[string]any, error) {
+	var e error
 	if e = n.mutable(r); e != nil {
 		return nil, e
 	}
@@ -587,6 +608,11 @@ func filesCLI(op string, args []string) error {
 		}
 		defer n.close()
 		switch op {
+		case "fs-batch":
+			if len(args) != 2 {
+				return nil, errors.New("fs-batch manifest privateSelection")
+			}
+			return n.batchFile(args[1])
 		case "fs-list":
 			if len(args) > 4 {
 				return nil, errors.New("fs-list manifest path [offset] [limit]")
@@ -647,7 +673,11 @@ func filesCLI(op string, args []string) error {
 	}
 	result, e := run()
 	if e != nil {
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"stage": "fs", "type": "error", "message": e.Error()})
+		failure := map[string]any{"stage": "fs", "type": "error", "message": e.Error()}
+		if op == "fs-batch" && result != nil {
+			failure["completed"] = result["completed"]
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(failure)
 		return e
 	}
 	return json.NewEncoder(os.Stdout).Encode(result)

@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -126,6 +127,13 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
     var recursiveDelete by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<ContainerFileEntry?>(null) }
     var renameTarget by remember { mutableStateOf("") }
+    var selecting by remember(container.id, directory) { mutableStateOf(false) }
+    // A refresh invalidates selections even when the guest path stays the same.
+    var selectedEntries by remember(folderView, folderView.revision) { mutableStateOf(emptyList<ContainerFileEntry>()) }
+    var batchAction by remember(folderView, folderView.revision) { mutableStateOf<BatchAction?>(null) }
+    var batchTarget by remember(folderView, folderView.revision) { mutableStateOf("") }
+    var batchError by remember(folderView, folderView.revision) { mutableStateOf<String?>(null) }
+    var confirmBatchDeleteAck by remember(folderView, folderView.revision) { mutableStateOf(false) }
     fun invalid(e: IllegalArgumentException) { error = context.getString(fileErrorHint(e)) }
     fun navigate(path: String) {
         if (mutating) return
@@ -138,7 +146,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
         }
         catch (e: IllegalArgumentException) { invalid(e) }
     }
-    fun perform(operation: suspend () -> Unit, onSuccess: () -> Unit = {}) {
+    fun perform(operation: suspend () -> Unit, onSuccess: () -> Unit = {}, batchSize: Int? = null) {
         if (working) return
         mutating = true; error = null
         execute {
@@ -146,7 +154,13 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
             catch (e: Exception) {
                 if (e is CancellationException) throw e
                 operationFailure(e, "容器文件操作失败") { engine.clientEvent(it, true) }
-                val message = context.getString(fileErrorHint(e))
+                val reason = context.getString(fileErrorHint(e))
+                val message = if (batchSize == null) reason else {
+                    selecting = false
+                    folderView.refresh()
+                    if (e is BatchFileFailure) context.getString(R.string.files_batch_partial, e.completed, batchSize, reason)
+                    else context.getString(R.string.files_batch_unconfirmed, reason)
+                }
                 error = message; onError(message)
             } finally { mutating = false }
         }
@@ -192,7 +206,10 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
         if (file != null) selectedFile = null else onDismiss()
     }
     val leave: () -> Unit = {
-        if (!draft.saving && (!mutating || file == null)) {
+        if (selecting && !working) {
+            selectedEntries = emptyList()
+            selecting = false
+        } else if (!draft.saving && !mutating) {
             if (file != null && draft.dirty()) discard = true else dismiss()
         }
     }
@@ -201,19 +218,53 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
     val colors = Ds.colors
     val canCreate = !working && folderView.listing != null && folderView.failure == null
     val listActions: (@Composable ColumnScope.() -> Unit)? = if (file != null) null else { {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!selecting) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DsButton(context.getString(R.string.files_select), {
+                selecting = true
+                selectedEntries = emptyList()
+            }, Modifier.weight(1f), kind = ButtonKind.Ghost, enabled = canCreate)
             DsButton("新建", { newPath = ""; newDirectory = false; creating = true }, Modifier.weight(1f), kind = ButtonKind.Tonal, icon = DsIcons.Plus, enabled = canCreate)
             DsButton("导入文件", { newPath = ""; overwriteImport = false; importing = true }, Modifier.weight(1f), kind = ButtonKind.Outline, icon = DsIcons.Import, enabled = canCreate)
+        } else {
+            val allLoaded = folderView.listing?.entries.orEmpty()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(context.getString(R.string.files_selected_count, selectedEntries.size, BrowserSelection.MAX_ITEMS),
+                    Modifier.weight(1f), color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                DsButton(context.getString(if (allLoaded.isNotEmpty() && selectedEntries.containsAll(allLoaded)) R.string.files_deselect_loaded else R.string.files_select_loaded), {
+                    val next = if (allLoaded.isNotEmpty() && selectedEntries.containsAll(allLoaded))
+                        selectedEntries.filterNot { item -> allLoaded.any { it.path == item.path } }
+                    else BrowserSelection.selectPage(selectedEntries, allLoaded)
+                    if (next == null) error = context.getString(R.string.files_selection_limit) else selectedEntries = next
+                }, kind = ButtonKind.Ghost, enabled = canCreate && allLoaded.isNotEmpty(), compact = true)
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                BatchAction.entries.forEach { action ->
+                    DsButton(context.getString(action.label), {
+                        confirmBatchDeleteAck = false
+                        batchError = null
+                        batchTarget = if (action == BatchAction.ARCHIVE) "archive.tar.gz" else ""
+                        batchAction = action
+                    }, kind = if (action == BatchAction.DELETE) ButtonKind.Danger else ButtonKind.Tonal,
+                        enabled = canCreate && selectedEntries.isNotEmpty(), compact = true)
+                }
+            }
         }
     } }
     FullScreenPage(
-        title = file?.substringAfterLast('/') ?: "文件", subtitle = if (file != null) file else container.name,
-        onBack = leave, backDescription = if (file != null) "返回目录列表" else "关闭文件管理",
+        title = file?.substringAfterLast('/') ?: context.getString(R.string.nav_files), subtitle = if (file != null) file else container.name,
+        onBack = leave, backDescription = if (file != null) "返回目录列表" else context.getString(R.string.files_close),
         progress = working || readLoading || (file == null && (folderView.loading || folderView.loadingMore)),
         actions = {
             if (file == null) {
-                DsIconButton(DsIcons.CornerDownLeft, "跳转到路径", { address = directory; jumping = true }, enabled = !working)
-                DsIconButton(DsIcons.RefreshCw, context.getString(R.string.files_refresh), { error = null; folderView.refresh() }, enabled = !working && !folderView.loading)
+                DsIconButton(DsIcons.CornerDownLeft, context.getString(R.string.files_jump), { address = directory; jumping = true }, enabled = !working)
+                DsIconButton(DsIcons.RefreshCw, context.getString(R.string.files_refresh), {
+                    error = null
+                    folderView.refresh()
+                }, enabled = !working && !folderView.loading)
+                if (selecting) DsIconButton(DsIcons.X, context.getString(R.string.files_cancel_selection), {
+                    selecting = false
+                    selectedEntries = emptyList()
+                }, enabled = !working)
             } else {
                 val result = readResult
                 if (result != null && result.text != null && !result.truncated) DsButton(context.getString(if (draft.failure == null) R.string.files_save else R.string.files_retry_save), {
@@ -271,28 +322,38 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
                     Callout(context.getString(R.string.ui_skipped_non_utf8, skipped), Modifier.padding(horizontal = Ds.gutter), tone = Tone.Warn)
                 }
                 item(key = "note") {
-                    Hint("容器内逻辑路径；挂载数据可能与其他容器共享。所有操作由 Engine 检查升级来源占用。", Modifier.padding(horizontal = Ds.gutter, vertical = 8.dp))
+                    Hint(context.getString(R.string.files_mount_note), Modifier.padding(horizontal = Ds.gutter, vertical = 8.dp))
                 }
                 items(entries, key = { it.path }) { entry ->
                     val isDirectory = entry.kind == "directory"; val isFile = entry.kind == "file"
-                    val open: (() -> Unit)? = when { isDirectory -> ({ navigate(entry.path) }); isFile -> ({ selectedFile = entry.path; error = null }); else -> null }
+                    val checked = selectedEntries.any { it.path == entry.path }
+                    val open: (() -> Unit)? = when {
+                        selecting -> ({
+                            val next = BrowserSelection.toggle(selectedEntries, entry)
+                            if (next == null) error = context.getString(R.string.files_selection_limit) else selectedEntries = next
+                        })
+                        isDirectory -> ({ navigate(entry.path) })
+                        isFile -> ({ selectedFile = entry.path; error = null })
+                        else -> null
+                    }
                     Row(
-                        Modifier.fillMaxWidth().then(if (open != null) Modifier.clickable(enabled = !working, role = Role.Button, onClickLabel = if (isDirectory) "进入目录" else "查看或编辑", onClick = open) else Modifier)
+                        Modifier.fillMaxWidth().then(if (open != null) Modifier.clickable(enabled = !working, role = Role.Button, onClickLabel = if (selecting) context.getString(if (checked) R.string.files_deselect_item else R.string.files_select_item) else if (isDirectory) "进入目录" else "查看或编辑", onClick = open) else Modifier)
                             .heightIn(min = 60.dp).padding(start = Ds.gutter, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (selecting) Checkbox(checked = checked, onCheckedChange = null, enabled = !working)
                         Icon(when { isDirectory -> DsIcons.Folder; isFile -> DsIcons.FileText; entry.kind == "symlink" -> DsIcons.FileSymlink; else -> DsIcons.File }, null,
                             Modifier.size(22.dp), tint = if (isDirectory) colors.accent else colors.textSecondary)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(entry.name, color = colors.text, style = Ds.mono.copy(fontSize = Ds.monoTitle.fontSize), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(listOfNotNull(fileKindLabel(entry.kind), displayBytes(entry.size).takeIf { isFile }, entry.mode).joinToString(" · "),
+                            Text(listOfNotNull(context.fileKindLabel(entry.kind), displayBytes(entry.size).takeIf { isFile }, entry.mode).joinToString(" · "),
                                 color = colors.textMuted, style = Ds.monoSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (entry.kind == "symlink") Text("符号链接不在界面中跟随；只可经 Engine 受控处理。", color = colors.textMuted, style = MaterialTheme.typography.labelSmall)
+                            if (entry.kind == "symlink") Text(context.getString(R.string.files_link_hint), color = colors.textMuted, style = MaterialTheme.typography.labelSmall)
                         }
-                        if (entry.mounted) Tag("挂载来源", tone = Tone.Accent, icon = DsIcons.Link2)
-                        Box {
+                        if (entry.mounted) Tag(context.getString(R.string.files_mount), tone = Tone.Accent, icon = DsIcons.Link2)
+                        if (!selecting) Box {
                             DsIconButton(DsIcons.EllipsisVertical, "${entry.name} 的更多操作", { rowMenu = entry.path }, enabled = !working)
-                            DropdownMenu(expanded = rowMenu == entry.path, onDismissRequest = { rowMenu = null }) {
+                            DropdownMenu(expanded = rowMenu == entry.path && !selecting, onDismissRequest = { rowMenu = null }) {
                                 if (isDirectory) DsMenuItem("进入", { rowMenu = null; navigate(entry.path) }, icon = DsIcons.FolderOpen)
                                 if (isFile) {
                                     DsMenuItem("查看/编辑", { rowMenu = null; selectedFile = entry.path; error = null }, icon = DsIcons.Pencil)
@@ -393,10 +454,54 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
                 }
             }, onDismiss = { pendingImport = null; pickedUri = null })
     }
+    batchAction?.let { action ->
+        val captured = selectedEntries.toList()
+        val removing = action == BatchAction.DELETE
+        val archive = action == BatchAction.ARCHIVE
+        val warning = when (action) {
+            BatchAction.DELETE -> context.getString(R.string.files_batch_delete_warning,
+                BrowserSelection.directoryCount(captured), captured.count { it.kind != "directory" })
+            BatchAction.COPY -> context.getString(R.string.files_batch_copy_hint)
+            BatchAction.MOVE -> context.getString(R.string.files_batch_move_hint)
+            BatchAction.ARCHIVE -> context.getString(R.string.files_batch_archive_hint)
+        }
+        ConfirmDialog(
+            title = context.getString(if (removing) R.string.files_batch_delete_title else action.label),
+            subtitle = context.getString(R.string.files_selected_count, captured.size, BrowserSelection.MAX_ITEMS),
+            text = warning, confirmLabel = context.getString(action.label), danger = removing, busy = working,
+            confirmEnabled = captured.isNotEmpty() && if (removing) confirmBatchDeleteAck else batchTarget.isNotBlank(),
+            onConfirm = {
+                try {
+                    val target = if (removing) "" else ContainerFileUiInput.path(batchTarget, directory)
+                    require(removing || captured.none { it.path == target || target.startsWith(it.path + "/") })
+                    if (!removing && !archive) require(target != directory)
+                    if (archive) require(target != "/")
+                    val acknowledged = confirmBatchDeleteAck
+                    batchAction = null
+                    perform({ engine.batchContainerFiles(container.id, captured, action, target, acknowledged) },
+                        onSuccess = { selecting = false }, batchSize = captured.size)
+                } catch (_: IllegalArgumentException) {
+                    batchError = context.getString(R.string.files_path)
+                }
+            },
+            onDismiss = { batchAction = null },
+            extra = {
+                if (!removing) {
+                    DsField(batchTarget, { batchTarget = it; batchError = null },
+                        label = context.getString(if (archive) R.string.files_archive_path else R.string.files_destination),
+                        enabled = !working, mono = true, error = batchError)
+                }
+                Hint(captured.joinToString("\n") { "• ${it.path} · ${context.fileKindLabel(it.kind)}" })
+                if (removing) CheckRow(context.getString(R.string.files_batch_delete_ack), confirmBatchDeleteAck,
+                    { confirmBatchDeleteAck = it }, enabled = !working)
+            },
+        )
+    }
     deleting?.let { entry ->
         ConfirmDialog(title = "确认删除？", subtitle = entry.path,
-            text = "类型：${fileKindLabel(entry.kind)}。操作无法撤销；挂载内容可能影响其他容器。Engine 会拒绝受保护或升级占用的来源。",
+            text = "类型：${context.fileKindLabel(entry.kind)}。操作无法撤销；挂载内容可能影响其他容器。Engine 会拒绝受保护或升级占用的来源。",
             confirmLabel = "确认删除", danger = true, busy = working,
+            confirmEnabled = entry.kind != "directory" || recursiveDelete,
             onConfirm = {
                 val recursive = entry.kind == "directory" && recursiveDelete
                 deleting = null
@@ -421,10 +526,10 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
     }
 }
 
-private fun fileKindLabel(kind: String): String = when (kind) {
-    "directory" -> "目录"
-    "file" -> "文件"
-    "symlink" -> "符号链接"
+private fun android.content.Context.fileKindLabel(kind: String): String = when (kind) {
+    "directory" -> getString(R.string.files_directory)
+    "file" -> getString(R.string.files_regular)
+    "symlink" -> getString(R.string.files_link)
     else -> kind
 }
 
@@ -436,7 +541,7 @@ private fun PathBar(directory: String, onNavigate: (String) -> Unit) {
     val scroll = rememberScrollState()
     LaunchedEffect(directory, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
     Row(Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        DsIconButton(DsIcons.House, "根目录 /", { onNavigate("/") }, tint = if (segments.isEmpty()) colors.text else colors.textSecondary)
+        DsIconButton(DsIcons.House, LocalContext.current.getString(R.string.files_root), { onNavigate("/") }, tint = if (segments.isEmpty()) colors.text else colors.textSecondary)
         segments.forEachIndexed { index, segment ->
             Icon(DsIcons.ChevronRight, null, Modifier.size(14.dp), tint = colors.textMuted)
             val last = index == segments.lastIndex

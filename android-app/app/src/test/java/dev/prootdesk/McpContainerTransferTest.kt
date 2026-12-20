@@ -123,6 +123,24 @@ class McpContainerTransferTest {
     }
     private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
+    @Test fun localCloneKeepsRootVolumeAndMappingIndependentThroughAndroidDirectoryAlias() = runBlocking {
+        val id = engine.cloneContainer("original", "private-copy")
+        val copy = engine.containers.value.single { it.id == id }
+        assertEquals(Status.STOPPED, copy.state)
+        val restored = engine.configuredMounts(id)
+        val root = File(home, "containers/$id/rootfs/etc/value")
+        val volume = File(home, "volumes/${restored[0].sourceId}/test")
+        val mapping = File(home, "mapping-root/${restored[1].sourcePath}")
+        assertEquals("root", root.readText())
+        assertArrayEquals(data, volume.readBytes())
+        assertEquals("mapped", mapping.readText())
+        listOf(root, volume, mapping).forEach { it.writeText("clone-only") }
+        assertEquals("root", File(home, "containers/original/rootfs/etc/value").readText())
+        assertArrayEquals(data, File(home, "volumes/volume/test").readBytes())
+        assertEquals("mapped", File(home, "mapping-root/notes").readText())
+        assertTrue(File(home, "transfers").list().orEmpty().isEmpty())
+    }
+
     @Test fun transfersMountedDataAndReturnsAnIndependentStoppedContainer() = runBlocking {
         val handle = JSONObject(call("container_backup", mcpJson("id" to "original"))).getString("transferId")
         val ready = finish(handle, "READY")

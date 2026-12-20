@@ -32,7 +32,7 @@ The original PRoot package URL returned 404 on 2026-12-16. Offline checks cover 
 
 - [JetBrains Mono 2.304](https://github.com/JetBrains/JetBrainsMono) 的 Regular、Medium 和 Bold 字体采用 SIL Open Font License 1.1。未修改的字体位于 `res/font/`。许可原文见 `OFL-JetBrainsMono.txt`。上游文件及校验值见 `third_party/jetbrains-mono-2.304/` 与 `sources.json`。
 - [Lucide 0.460.0](https://lucide.dev) 图标使用 ISC，部分源自 Feather 的图标使用 MIT。69 个 SVG 原文件在 `third_party/lucide-0.460.0/`，由 `scripts/gen_icons.py` 转成 Compose 矢量，线宽统一为 1.8。声明见 `LICENSE-lucide.txt`。
-- [xterm.js 5.5.0 与 @xterm/addon-fit 0.10.0](https://github.com/xtermjs/xterm.js) 使用 MIT。当前主终端由 Compose 显示。历史终端资源仍随 `assets/terminal/` 打包，见 `LICENSE-xterm.txt`、`LICENSE-addon-fit.txt` 和 `THIRD-PARTY-NOTICES.txt`。
+- [xterm.js 5.5.0 与 @xterm/addon-fit 0.10.0](https://github.com/xtermjs/xterm.js) 使用 MIT。交互式 WebView 终端使用随包的 `assets/terminal/` 资源。见 `LICENSE-xterm.txt`、`LICENSE-addon-fit.txt` 和 `THIRD-PARTY-NOTICES.txt`。
 
 ## 参考项目
 

@@ -29,9 +29,13 @@ internal class ShotWorld(app: Context, root: File) {
         override fun getApplicationInfo() = info
         override fun getApplicationContext(): Context = this
     }
-    private class Proc(text: String = "", exit: Int? = null) : Process() {
+    private class Proc(text: String = "", exit: Int? = null, terminal: Boolean = false) : Process() {
         private val done = CountDownLatch(1); private var code = 0
-        private val input = ByteArrayInputStream(text.toByteArray()); private val output = ByteArrayOutputStream()
+        private val input = if (terminal) java.io.SequenceInputStream(ByteArrayInputStream(text.toByteArray()),
+            object : InputStream() {
+                override fun read(): Int { done.await(); return -1 }
+            }) else ByteArrayInputStream(text.toByteArray())
+        val output = ByteArrayOutputStream()
         init { if (exit != null) finish(exit) }
         fun finish(exit: Int) { code = exit; done.countDown() }
         override fun getInputStream(): InputStream = input
@@ -47,6 +51,7 @@ internal class ShotWorld(app: Context, root: File) {
     private val home = File(root, "files").apply { mkdirs() }
     private val native = File(root, "native").apply { mkdirs(); File(this, "libtalloc.so").writeText("fixture") }
     private val live = CopyOnWriteArrayList<Proc>()
+    private lateinit var terminal: Proc
     val engine: Engine = Engine(Ctx(app, home, File(root, "cache").apply { mkdirs() }, native), ::launch) {}
 
     private fun hash(data: ByteArray) = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
@@ -109,6 +114,12 @@ internal class ShotWorld(app: Context, root: File) {
         val a = pb.command()
         return when {
             a[1] == "pull" -> { image(File(a[3]), a[2]); Proc(exit = 0) }
+            a[1] == "pty-run" -> {
+                val text = java.util.Base64.getEncoder().encodeToString("\u001b[32mnginx-web\u001b[0m:/ # ".toByteArray())
+                val ready = """{"stage":"terminal","type":"ready"}"""
+                val output = """{"stage":"terminal","type":"output","dataBase64":"$text"}"""
+                Proc("$ready\n$output\n", terminal = true).also { terminal = it; live.add(it) }
+            }
             a[1] == "clone" || a[1] == "copy-path" -> { copyFixture(File(a[2]), File(a[3])); Proc(exit = 0) }
             a[1].startsWith("fs-") -> fs(a)
             a[1] == "volume-init" -> { File(a[4]).mkdirs(); Proc(exit = 0) }
@@ -169,14 +180,18 @@ internal class ShotWorld(app: Context, root: File) {
             UpgradeTask("upgrade-1", assistant, "COPYING", "正在复制 /config 的备份数据，完成前旧容器保持可用。", reference = "ghcr.io/home-assistant/home-assistant:beta"))
     }
 
-    @Suppress("UNCHECKED_CAST")
-    fun seedTerminal(): String {
-        val store = Engine::class.java.getDeclaredField("terminalStore").apply { isAccessible = true }.get(engine) as TerminalStore
-        val id = "7f3a9c21-5d0e-4b6a-9e1f-2c8d4a6b0e11"
-        store.create(id, web)
-        val rows = TerminalStore::class.java.getDeclaredField("rows").apply { isAccessible = true }.get(store) as MutableStateFlow<List<TerminalSessionRecord>>
-        rows.value = rows.value.map { if (it.id == id) it.copy(state = "RUNNING") else it }
-        return id
+    fun seedTerminal() = runBlocking {
+        File(home, "containers/$web/rootfs/bin/sh").apply {
+            parentFile!!.mkdirs()
+            writeText("fixture")
+            check(setExecutable(true))
+        }
+        engine.openTerminal(web)
+    }
+
+    fun resizedTerminal(): Boolean = terminal.output.toString("UTF-8").lineSequence().filter { it.isNotBlank() }.any {
+        val frame = JSONObject(it)
+        frame.getString("type") == "resize" && frame.getInt("rows") > 0 && frame.getInt("cols") > 0
     }
 
     fun seedVolumesAndMappings() = runBlocking {

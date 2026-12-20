@@ -1,5 +1,8 @@
 package dev.prootdesk
 
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.font.FontWeight
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -27,6 +30,45 @@ class BasicTerminalBufferTest {
         val b = BasicTerminalBuffer(); b.append(byteArrayOf(0xe4.toByte())); assertEquals("", b.text())
         b.append(byteArrayOf(), true); assertEquals("�", b.text())
     }
+    @Test fun ansiSgrRetainsBasicBrightAndTrueColorSpansAcrossOutputChunks() {
+        val bytes = ("plain\u001b[1;31mred\u001b[22;94;4m🙂blue\u001b[24;38;5;45mcyan" +
+            "\u001b[48;2;1;2;3mblock\u001b[0m tail").toByteArray()
+        for (split in 0..bytes.size) {
+            val buffer = BasicTerminalBuffer()
+            buffer.append(bytes.copyOfRange(0, split))
+            buffer.append(bytes.copyOfRange(split, bytes.size), end = true)
+            val rendered = buffer.styledText()
+            assertEquals("plainred🙂bluecyanblock tail", rendered.text)
+            assertEquals(buffer.text(), rendered.text)
+            val spans = rendered.spanStyles
+            assertEquals(listOf("red", "🙂blue", "cyan", "block"), spans.map { rendered.text.substring(it.start, it.end) })
+            assertEquals(0xffcd3131.toInt(), spans[0].item.color.toArgb())
+            assertEquals(FontWeight.Bold, spans[0].item.fontWeight)
+            assertEquals(0xff3b8eea.toInt(), spans[1].item.color.toArgb())
+            assertNull(spans[1].item.fontWeight)
+            assertEquals(TextDecoration.Underline, spans[1].item.textDecoration)
+            assertEquals(0xff00d7ff.toInt(), spans[2].item.color.toArgb())
+            assertNull(spans[2].item.textDecoration)
+            assertEquals(0xff010203.toInt(), spans[3].item.background.toArgb())
+        }
+    }
+
+    @Test fun indexedGrayscaleAndTrueColorSurviveOverwritesButNotAnOutputGap() {
+        val buffer = BasicTerminalBuffer()
+        buffer.feed("\u001b[38;2;12;34;56;48;5;255mabc\r\u001b[0mX")
+        val rendered = buffer.styledText()
+        assertEquals("Xbc", rendered.text)
+        val span = rendered.spanStyles.single()
+        assertEquals(1, span.start)
+        assertEquals(3, span.end)
+        assertEquals(0xff0c2238.toInt(), span.item.color.toArgb())
+        assertEquals(0xffeeeeee.toInt(), span.item.background.toArgb())
+        buffer.feed("\u001b[92m")
+        buffer.outputGap()
+        buffer.feed("plain")
+        assertTrue(buffer.styledText().spanStyles.isEmpty())
+    }
+
     @Test fun carriageReturnBackspaceTabAndClearLineHandleProgressAndPromptEditing() {
         val b = BasicTerminalBuffer(); b.feed("progress 10%\rprogress 20%\u001b[K\nabc\bX\tZ")
         assertEquals("progress 20%\nabX     Z", b.text())

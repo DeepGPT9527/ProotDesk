@@ -44,7 +44,7 @@ import kotlinx.coroutines.withContext
 
 internal enum class SettingsPage(@StringRes val titleRes: Int) {
     Home(R.string.settings_title), Mcp(R.string.settings_mcp),
-    Download(R.string.settings_download), Mapping(R.string.settings_mapping),
+    Download(R.string.settings_download), Mapping(R.string.settings_mapping), Storage(R.string.storage_title), Lifecycle(R.string.automation_title),
     Volumes(R.string.settings_volumes), About(R.string.settings_about), Licenses(R.string.licenses_title),
 }
 
@@ -72,6 +72,8 @@ internal fun SettingsScreen(engine: Engine, uiSettings: UiSettings, version: Str
             SettingsPage.Mcp -> McpSettings(engine, onError)
             SettingsPage.Download -> SettingsScroll { NetworkSettings(engine, onError); PullCompletionPromptSettings(uiSettings); MirrorSettings(engine, onError) }
             SettingsPage.Mapping -> SettingsScroll { MappingSettings(engine, onError, run) }
+            SettingsPage.Storage -> SettingsScroll { StorageManagement(engine, onError) }
+            SettingsPage.Lifecycle -> AutomationSettings(engine, onError)
             SettingsPage.Volumes -> SettingsScroll { VolumeSettings(engine, onError) }
             SettingsPage.About -> SettingsScroll { AboutNotes() }
             SettingsPage.Licenses -> LicenseScreen()
@@ -117,6 +119,12 @@ private fun SettingsHome(engine: Engine, version: String, onPage: (SettingsPage?
         }
         SectionTitle(stringResource(R.string.settings_data))
         Panel(padding = PaddingValues(0.dp)) {
+            SettingRow(DsIcons.Zap, stringResource(R.string.automation_title), { onPage(SettingsPage.Lifecycle) },
+                summary = stringResource(R.string.automation_summary))
+            Hairline()
+            SettingRow(DsIcons.HardDrive, stringResource(R.string.storage_title), { onPage(SettingsPage.Storage) },
+                summary = stringResource(R.string.storage_summary))
+            Hairline()
             SettingRow(DsIcons.FolderTree, stringResource(SettingsPage.Mapping.titleRes), { onPage(SettingsPage.Mapping) },
                 summary = stringResource(R.string.settings_mapping_summary))
             Hairline()

@@ -1,0 +1,30 @@
+<resources>
+    <string name="storage_title">Storage management</string>
+    <string name="storage_summary">Container, image and data usage</string>
+    <string name="storage_total">Device and app storage</string>
+    <string name="storage_available">Device available</string>
+    <string name="storage_app">ProotDesk app data</string>
+    <string name="storage_explanation">Estimated from readable files under app storage. Hard links count once. Symbolic links are skipped.</string>
+    <string name="storage_containers">Containers</string>
+    <string name="storage_images">Images</string>
+    <string name="storage_volumes">Data volumes</string>
+    <string name="storage_mappings">Mapping sources</string>
+    <string name="storage_cache">Download cache</string>
+    <string name="storage_other">Settings, tasks and recovery records</string>
+    <string name="storage_more_entries">Additional entries (%1$d)</string>
+    <string name="storage_protection">This page will not clean containers, images, data volumes, mapping sources, backups or recovery records.</string>
+    <string name="storage_cleanup">Reclaimable space</string>
+    <string name="storage_cleanup_hint">Only completed layers unused by resumable pulls are removed. Partial downloads and lock files are kept.</string>
+    <string name="storage_clear_cache">Clear cache</string>
+    <string name="storage_clear_title">Clear image download cache?</string>
+    <string name="storage_clear_confirm">Remove the completed downloads in this selection (%1$d, %2$s)? Future pulls may download these layers again. The list is checked again before deletion.</string>
+    <string name="storage_clear_done">Removed %1$s of cached files.</string>
+    <string name="storage_read_failed">Unable to read app storage usage</string>
+    <string name="storage_loading">Reading</string>
+    <string name="storage_refresh">Refresh usage</string>
+    <string name="storage_incomplete">Some paths were unreadable or changed during the scan. Actual usage may be higher.</string>
+    <string name="storage_files">Reclaimable files (%1$d)</string>
+    <string name="storage_busy">A download is using the cache. Try again after it finishes.</string>
+    <string name="storage_changed">Cleanup stopped because the cache changed or could not be checked safely. Check the remaining cache and refresh usage.</string>
+    <string name="storage_clear_failed">Some files could not be removed. Check the remaining usage and retry.</string>
+</resources>

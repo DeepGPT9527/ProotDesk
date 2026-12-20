@@ -233,6 +233,10 @@ func atomicPathWithRename(dest string, fn func(string) error, publish func(strin
 // prepare may return the staging directory itself or its single payload.
 // The former keeps a copied directory under its final parent throughout.
 func atomicStagedPath(dest string, prepare func(string) (string, error), publish func(string, string) error) error {
+	return stagePath(dest, prepare, publish, true)
+}
+
+func stagePath(dest string, prepare func(string) (string, error), publish func(string, string) error, createParent bool) error {
 	abs, err := filepath.Abs(dest)
 	if err != nil {
 		return err
@@ -241,7 +245,7 @@ func atomicStagedPath(dest string, prepare func(string) (string, error), publish
 		return errors.New("destination cannot be filesystem root")
 	}
 	parentPath := filepath.Dir(abs)
-	parent, err := openDirNoFollow(parentPath, true)
+	parent, err := openDirNoFollow(parentPath, createParent)
 	if err != nil {
 		return fmt.Errorf("open destination parent: %w", err)
 	}
@@ -343,7 +347,7 @@ func atomicStagedPath(dest string, prepare func(string) (string, error), publish
 		err = syncParent.Sync()
 		syncParent.Close()
 	}
-	if err != nil {
+	if err != nil && createParent {
 		event("durability-warning", "Object published, but parent directory sync unavailable: "+err.Error())
 	}
 	return nil
@@ -416,9 +420,10 @@ func linkOrMaterialize(e sourceEntry, previous, target string, link func(string,
 
 func copyPath(source, dest string) error { return copyPathLimited(source, dest, defaultTransferLimits) }
 func copyPathLimited(source, dest string, limits transferLimits) error {
-	return copyPathWithLink(source, dest, limits, os.Link)
+	event("copy", "Copying path without following links")
+	return copyPathChecked(source, dest, limits, renameNewPath, true)
 }
-func copyPathWithLink(source, dest string, limits transferLimits, link func(string, string) error) error {
+func copyPathChecked(source, dest string, limits transferLimits, publish func(string, string) error, createParent bool) error {
 	src, err := filepath.Abs(source)
 	if err != nil {
 		return err
@@ -436,8 +441,7 @@ func copyPathWithLink(source, dest string, limits transferLimits, link func(stri
 	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
 		return errors.New("destination is inside or equals source")
 	}
-	event("copy", "Copying path without following links")
-	return atomicStagedPath(dst, func(stage string) (string, error) {
+	return stagePath(dst, func(stage string) (string, error) {
 		payload := filepath.Join(stage, "payload")
 		type attrs struct {
 			path string
@@ -485,7 +489,7 @@ func copyPathWithLink(source, dest string, limits transferLimits, link func(stri
 					if previous.st.Size != e.stat.Size || previous.st.Mtim != e.stat.Mtim {
 						return errors.New("hardlinked source changed during copy")
 					}
-					_, err := linkOrMaterialize(e, previous.path, target, link)
+					_, err := linkOrMaterialize(e, previous.path, target, os.Link)
 					return err
 				}
 				if err := materializeEntry(e, target); err != nil {
@@ -505,5 +509,5 @@ func copyPathWithLink(source, dest string, limits transferLimits, link func(stri
 			}
 		}
 		return payload, nil
-	}, renameNewPath)
+	}, publish, createParent)
 }

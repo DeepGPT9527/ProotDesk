@@ -223,7 +223,7 @@ internal fun HomePane(
                         UpgradeTaskCard(task, onLogs = { onUpgradeLogs(task) }, onSelect = onSelectContainer, onDelete = { onDeleteUpgrade(task) })
                     }
                     items(filteredContainers, key = { it.id }) { c ->
-                        ContainerCard(engine, c, onBackup = { transfers.backup(c) }, highlighted = c.id == selected, onError = onError, onPower = { onPower(c) }, onRestart = { onRestart(c) },
+                        ContainerCard(engine, c, onBackup = { transfers.backup(c) }, onClone = { transfers.clone(c) }, highlighted = c.id == selected, onError = onError, onPower = { onPower(c) }, onRestart = { onRestart(c) },
                             onTerminal = { onTerminal(c) }, onFiles = { onFiles(c) }, onEdit = { onEdit(c) }, onLogs = { onContainerLogs(c) },
                             onUpgrade = { onUpgrade(c) }, onRollback = { onRollback(c) }, onDelete = { onDeleteContainer(c) })
                     }
@@ -313,7 +313,7 @@ private fun FleetSummary(containers: List<ContainerRecord>) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ContainerCard(
-    engine: Engine, c: ContainerRecord, onBackup: () -> Unit, highlighted: Boolean, onError: (String) -> Unit,
+    engine: Engine, c: ContainerRecord, onBackup: () -> Unit, onClone: () -> Unit, highlighted: Boolean, onError: (String) -> Unit,
     onPower: () -> Unit, onRestart: () -> Unit, onTerminal: () -> Unit, onFiles: () -> Unit, onEdit: () -> Unit, onLogs: () -> Unit,
     onUpgrade: () -> Unit, onRollback: () -> Unit, onDelete: () -> Unit,
 ) {
@@ -371,6 +371,7 @@ private fun ContainerCard(
                     DsMenuItem(stringResource(R.string.home_edit), { menu = false; onEdit() }, icon = DsIcons.Pencil, enabled = !moving)
                     DsMenuItem(stringResource(R.string.home_choose_port), { menu = false; opener.request(true) }, icon = DsIcons.Plug, enabled = opener.running && !opener.opening)
                     DsMenuItem(stringResource(R.string.backup_action), { menu = false; onBackup() }, icon = DsIcons.Database, enabled = !moving)
+                    DsMenuItem(stringResource(R.string.clone_action), { menu = false; onClone() }, icon = DsIcons.Copy, enabled = c.state == Status.STOPPED)
                     DsMenuItem(stringResource(R.string.home_upgrade), { menu = false; onUpgrade() }, icon = DsIcons.CircleArrowUp, enabled = c.supersededById == null && !moving)
                     if (c.upgradeFromId != null) DsMenuItem(stringResource(R.string.home_rollback), { menu = false; onRollback() }, icon = DsIcons.Undo2)
                     DsMenuItem(stringResource(R.string.home_remove), { menu = false; onDelete() }, icon = DsIcons.Trash2, danger = true)

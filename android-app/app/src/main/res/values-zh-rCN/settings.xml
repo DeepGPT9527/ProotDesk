@@ -40,10 +40,10 @@
     <string name="settings_isolation_note">proot 不是安全沙箱。请勿运行不可信镜像。这里不提供权限隔离或 CPU/内存限制。</string>
     <string name="settings_persistence">持久化</string>
     <string name="settings_persistence_note">工作目录和持久化来源分开。旧 /data 继续保留，可映射目录与文件。删除容器默认保留卷及映射根来源。卸载应用会清除全部数据。</string>
-    <string name="settings_terminal">原生终端</string>
-    <string name="settings_terminal_note">原生终端支持真实 PTY 长会话，仅处理有限的控制序列，文本样式会被扁平化为纯文本。当前初始大小为 24×80（行×列），不保证全屏 TUI 正常显示或自动调整窗口大小。输入框以明文显示内容，请勿输入密码。</string>
+    <string name="settings_terminal">终端</string>
+    <string name="settings_terminal_note">终端记录支持彩色输出和单行编辑。全屏模式通过本地 WebView 运行 xterm.js，窗口尺寸随可用空间调整。密码只能在可信容器的密码提示下使用受保护输入。</string>
     <string name="settings_background">后台运行</string>
-    <string name="settings_background_note">退出终端或网页界面不停止 Engine 任务，Android 或厂商系统仍可能终止进程。未提供开机启动、自动重启、Compose 或通用备份。</string>
+    <string name="settings_background_note">离开终端或网页后，任务仍会继续。可在「容器自动化」按需开启设备重启后启动、异常退出重试和每日任务。Android 或厂商系统可能延迟启动或终止进程。</string>
     <string name="settings_disk">磁盘</string>
     <string name="settings_disk_note">拉取最大解包 8 GiB / 500000 条目。创建容器复制 rootfs，升级数据副本也占空间。镜像归档不等于卷数据备份。</string>
 </resources>

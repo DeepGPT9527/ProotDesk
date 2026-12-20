@@ -1,7 +1,7 @@
 <resources>
-    <string name="page_terminal_warning">Plain text. Do not enter passwords.</string>
+    <string name="page_terminal_warning">Use the lock before entering a password. Ordinary input is visible.</string>
     <string name="page_terminal_title">Using the terminal</string>
-    <string name="page_terminal_help">Use this terminal for shell commands and logs. Full-screen tools such as vim or top may display incorrectly. Only the PTY echoes input. Check the output for the command result.\n\nScroll up to pause following. Sending a line resumes it. Even read -s leaves your input visible in the text field.</string>
+    <string name="page_terminal_help">The transcript supports ANSI colors and line editing. Scroll up to pause following. Sending a command resumes it. Tap the terminal icon to use interactive programs such as vim or top. Back returns to the transcript.\n\nFor a password in a trusted guest, wait for the prompt and tap the lock. Protected input requires canonical mode with echo disabled. Submitting or leaving protected mode clears the field.</string>
     <string name="page_shell_title">Choosing a shell</string>
     <string name="page_mirror_format">HTTPS hosts, one per line (up to 8)</string>
     <string name="page_ip_required">Keep at least one IP version enabled.</string>

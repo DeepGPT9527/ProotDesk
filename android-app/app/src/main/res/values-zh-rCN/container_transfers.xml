@@ -39,4 +39,11 @@
     <string name="restore_review_delete">将永久删除未完成的容器、临时文件和 %1$d 个未引用来源。保留 %2$d 个受保护来源。请先核实原备份可用。</string>
     <string name="restore_review_confirm">清理恢复残留？</string>
     <string name="restore_review_failed">清理中断或数据已发生变化。请检查存储并重新核对引用。</string>
+    <string name="clone_action">克隆容器</string>
+    <string name="clone_title">克隆容器及其数据</string>
+    <string name="clone_hint">请先停止所有共享数据的容器。克隆包含根文件系统、配置、数据卷和映射文件。请预留副本和临时压缩包所需的空间。打包和解包时可取消。副本默认停止。</string>
+    <string name="clone_failed">克隆失败。请检查原容器、挂载数据和可用空间，重试前请核对容器列表。</string>
+    <string name="clone_stop">请先停止容器及所有使用相同挂载数据的容器。</string>
+    <string name="clone_done">容器及其挂载数据已克隆为独立副本。</string>
+    <string name="clone_cancelled">已取消克隆，原容器未改动。请核对任务和容器列表。</string>
 </resources>

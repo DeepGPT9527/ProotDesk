@@ -30,6 +30,8 @@ class EngineStopRecoveryTest {
 
     private class TestContext(private val home: File, private val cache: File, native: File) : ContextWrapper(null) {
         private val info = ApplicationInfo().apply { nativeLibraryDir = native.path }
+        private val lifecyclePrefs = ContainerLifecycleTest.Prefs()
+        override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences = lifecyclePrefs
         override fun getFilesDir(): File = home
         override fun getCacheDir(): File = cache
         override fun getApplicationInfo(): ApplicationInfo = info
@@ -86,6 +88,7 @@ class EngineStopRecoveryTest {
     }
 
     @Test fun failedStopPreservesGenerationReleasesOtherConfigAndCanRecover() = runBlocking {
+        engine.setLifecyclePolicy("one", ContainerLifecyclePolicy(restartAfterFailure = true))
         engine.start("one"); val p = launched.single()
         val stop = async(Dispatchers.IO) { runCatching { engine.stop("one") } }
         assertTrue(p.signalled.await(2, TimeUnit.SECONDS))
@@ -98,6 +101,7 @@ class EngineStopRecoveryTest {
         p.finish(23)
         withTimeout(2000) { engine.awaitExitCleanup() }
         assertEquals(Status.STOPPED, row("one").state); assertEquals(23, row("one").exitCode)
+        assertEquals("A delayed manual stop must not queue an automatic retry", 0, engine.activityCount())
         engine.start("one"); assertEquals(2, launched.size)
         launched.last().ignoreSignals = false; engine.stop("one")
         assertEquals(0, engine.activityCount())

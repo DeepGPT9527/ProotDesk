@@ -43,7 +43,6 @@
     <string name="term_new">New session</string>
     <string name="term_close">Close session</string>
     <string name="term_retry">Retry input channel</string>
-    <string name="term_limits">Basic shell and log viewer. Full-screen apps such as vim and top may not work. Only the PTY echoes input to the output. The input field shows plain text even with read -s. Do not enter passwords.</string>
     <string name="term_resume">Resume reading output</string>
     <string name="term_trimmed">Earlier output was trimmed. Only the retained portion is shown.</string>
     <string name="term_unsupported">Unsupported screen or cursor controls are shown as plain text. Clipboard actions, links and device queries are ignored.</string>
@@ -54,6 +53,7 @@
     <string name="term_waiting">Waiting for PTY output…</string>
     <string name="term_input_label">Enter text or a command. Send adds Enter.</string>
     <string name="term_input_hint">Enter a command</string>
+    <string name="term_protected_hint">Protected input</string>
     <string name="term_send">Send and press Enter</string>
     <string name="term_cancel">Cancel</string>
     <string name="term_opening_now">Opening…</string>
@@ -80,4 +80,15 @@
     <string name="term_copy_draft">Copy draft</string>
     <string name="term_copy_unconfirmed">Copy unconfirmed line</string>
     <string name="term_copy_failed">The clipboard is unavailable. Try again.</string>
+    <string name="term_protected_on">Enable protected line entry</string>
+    <string name="term_protected_off">Disable protected line entry</string>
+    <string name="term_protected_warning">Protected entry masks the draft. It only sends when the guest PTY confirms canonical mode with echo off. It clears the field when you submit or leave protected mode. Only use a trusted guest.</string>
+    <string name="term_protected_unknown">Protected input was not confirmed. The field was cleared. Check the terminal before entering it again.</string>
+    <string name="term_protected_refused">The guest terminal could not safely accept a protected line. No bytes were sent. Change terminal mode in the guest, return to canonical mode with echo disabled, and try again.</string>
+    <string name="term_protected_length">Protected lines must be 1–4095 UTF-8 bytes with no control characters.</string>
+    <string name="term_emulator_on">Open full terminal</string>
+    <string name="term_emulator_off">Return to transcript</string>
+    <string name="term_emulator_warning">Tap the terminal to type directly into the guest. For passwords, return to the transcript and enable protected entry.</string>
+    <string name="term_emulator_error">Returned to the transcript because rendering failed. Check Android System WebView and try again.</string>
+    <string name="term_resize_failed">Unable to resize the terminal PTY.</string>
 </resources>

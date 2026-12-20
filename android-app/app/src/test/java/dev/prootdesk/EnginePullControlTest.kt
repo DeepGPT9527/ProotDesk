@@ -155,6 +155,25 @@ class EnginePullControlTest {
         assertEquals("partial bytes", File(home, "download-cache/parts/layer.part").readText())
     }
 
+    @Test(timeout = 15000) fun cleanupRefusesConcurrentPullsAndRechecksPausedLayers() = runBlocking {
+        val cache = File(home, "download-cache/sha256").apply { mkdirs() }
+        val layer = File(cache, pin.substringAfter(':')).apply { writeText("keep") }
+        val unused = File(cache, "b".repeat(64)).apply { writeText("unused") }
+        val initial = engine.storageReport(0).cleanup
+        val one = engine.enqueuePull("first:latest")
+        val two = engine.enqueuePull("second:latest")
+        pullStarted(2)
+        progress(one)
+        progress(two)
+        assertTrue(runCatching { engine.clearDownloadCache(initial) }.exceptionOrNull() is CacheBusy)
+        engine.pausePull(one)
+        engine.pausePull(two)
+        assertTrue(runCatching { engine.clearDownloadCache(initial) }.exceptionOrNull() is CacheChanged)
+        assertEquals(6L, engine.clearDownloadCache(engine.storageReport(0).cleanup))
+        assertEquals("keep", layer.readText())
+        assertFalse(unused.exists())
+    }
+
     @Test(timeout = 10000) fun enqueueReturnsBeforeBlockedLaunchAndPauseStopsLateRegisteredProcess() = runBlocking {
         blockLaunch = CountDownLatch(1)
         val start = System.nanoTime(); val id = engine.enqueuePull("fixture:latest")

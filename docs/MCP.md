@@ -1,4 +1,4 @@
-# ProotDesk MCP · 0.0.3
+# ProotDesk MCP · 0.0.4
 
 [中文入门](../README.md#mcp-本机服务) · [English quick start](../README.en.md#local-mcp-server) · [Terminal](TERMINAL.md)
 
@@ -23,7 +23,7 @@ A fresh installation has **the listener, start-on-open and all tool permissions 
 
 ## Permission presets
 
-ProotDesk 0.0.3 has **58 tools** (23 READ, 35 WRITE), **56 saved permissions** and **10 groups**. When you upgrade from 0.0.2, [container backup and restore](#container-backup-and-restore) remain disabled even if you had granted all 56 earlier tools. Clear search to see **Set all** or a **Group** action. Search expands matching groups and hides bulk actions. Review the scope, before and after counts and the number of write tools before confirming. A stale preview requires a new review.
+ProotDesk 0.0.4 retains the 0.0.3 tool and permission set with **58 tools** (23 READ, 35 WRITE), **56 saved permissions** and **10 groups**. When you upgrade from 0.0.2, [container backup and restore](#container-backup-and-restore) remain disabled even if you had granted all 56 earlier tools. Clear search to see **Set all** or a **Group** action. Search expands matching groups and hides bulk actions. Review the scope, before and after counts and the number of write tools before confirming. A stale preview requires a new review.
 
 | Preset | Across all groups | Within one group |
 | --- | --- | --- |
@@ -194,7 +194,9 @@ The first round 14 device run exercised 43 of 58 tools. One of six successful `t
 
 The follow-up run on the fixed build successfully called all 58 tools, including a complete container backup and restore, a local image upgrade with independent mount data, and rollback. The two download settings writes used the existing values and verified them on readback. Changes to live download policy still need an isolated device.
 
-The round 14 results apply only to those development APKs. Verify foreground-service behavior, device-specific networking and real container execution separately on a device with the 0.0.3 release APK and disposable data.
+The [round 15 device check](ROUND15-REPORT.md#真机-mcp-复测--2026-12-21) used the later 0.0.3 development build. It verified selected tools for Alpine creation, file operations, backup, restore, mount isolation and PTY sessions. All 58 tools were visible. The on-device clone and batch file dialogs, protected input and WebView rendering require separate UI checks.
+
+The round 14 and 15 results apply only to those development APKs. Verify foreground-service behavior, device-specific networking and real container execution separately on a device with the 0.0.4 release APK and disposable data.
 
 ### Refreshing imported images
 

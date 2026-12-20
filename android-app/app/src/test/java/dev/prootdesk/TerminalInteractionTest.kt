@@ -1,17 +1,114 @@
 package dev.prootdesk
 
 import android.view.KeyEvent
+import dev.prootdesk.ProtectedTerminalReceipt.Status as ProtectedStatus
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
 class TerminalInteractionTest {
+    @Test fun emulatorServesOnlyFixedAssetUrlsAndGetRequests() {
+        val path = "https://terminal.prootdesk.local/terminal/"
+        for (name in listOf("index.html", "terminal.js", "xterm.js", "addon-fit.js", "terminal.css", "xterm.css")) {
+            assertEquals(name, terminalAssetName("GET", path + name))
+        }
+        assertNull(terminalAssetName("POST", path + "index.html"))
+        for (url in listOf("file:///terminal/index.html", "http://terminal.prootdesk.local/terminal/index.html",
+                "https://other.invalid/terminal/terminal.js", "https://terminal.prootdesk.local:8080/terminal/index.html",
+                path + "%69ndex.html", path + "index.html?other", path + "../index.html", path + "other.js")) {
+            assertNull(url, terminalAssetName("GET", url))
+        }
+    }
+
+    @Test(timeout = 5000) fun protectedLinesStayInSessionOrderAndRefusalDoesNotBlockCommands() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val writes = mutableListOf<String>()
+        val channel = TerminalChannel(this, writeProtected = { _, _ ->
+            writes.add("protected")
+            throw ProtectedTerminalInputRefused()
+        }) { _, text ->
+            writes.add(text)
+            if (text == "before") {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        try {
+            channel.binding.select("a")
+            val epoch = channel.binding.generation
+            val first = async { channel.send("a", "before", epoch) }
+            entered.await()
+            val password = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { channel.sendProtected("a", "private", epoch) }
+            }
+            assertEquals(listOf("before"), writes)
+            release.complete(Unit)
+            first.await()
+            assertTrue(password.await().exceptionOrNull() is ProtectedTerminalInputRefused)
+            channel.send("a", "after", epoch)
+            channel.binding.select("b")
+            assertTrue(runCatching { channel.sendProtected("a", "stale", epoch) }.isFailure)
+            assertEquals(listOf("before", "protected", "after"), writes)
+        } finally {
+            release.complete(Unit)
+            channel.close()
+        }
+    }
+
+    @Test fun protectedReceiptStaysWithTheSessionAcrossPageRecreationWithoutSavingText() {
+        val a = NativeTerminalConnection()
+        val b = NativeTerminalConnection()
+        val firstPage = a.protectedReceipt
+        assertTrue(firstPage.begin())
+        val recreated = a.protectedReceipt
+        assertEquals(ProtectedStatus.PENDING, recreated.status.value)
+        assertFalse(recreated.begin())
+        recreated.dismiss(ProtectedStatus.PENDING)
+        assertEquals(ProtectedStatus.PENDING, recreated.status.value)
+        assertEquals(ProtectedStatus.IDLE, b.protectedReceipt.status.value)
+        firstPage.finish(ProtectedStatus.REFUSED)
+        assertEquals(ProtectedStatus.REFUSED, recreated.status.value)
+        assertTrue(recreated.begin())
+        firstPage.dismiss(ProtectedStatus.REFUSED)
+        assertEquals(ProtectedStatus.PENDING, recreated.status.value)
+        recreated.finish(ProtectedStatus.UNKNOWN)
+        assertEquals(ProtectedStatus.UNKNOWN, a.protectedReceipt.status.value)
+        recreated.dismiss(ProtectedStatus.UNKNOWN)
+        assertEquals(ProtectedStatus.IDLE, a.protectedReceipt.status.value)
+        assertTrue(recreated.begin())
+        recreated.finish(ProtectedStatus.ACCEPTED)
+        assertEquals(ProtectedStatus.ACCEPTED, a.protectedReceipt.status.value)
+        assertEquals(ProtectedStatus.IDLE, b.protectedReceipt.status.value)
+    }
+
+    @Test fun nativeGridFollowsViewSizeAndFontScaleWithinPtyLimits() {
+        assertEquals(TerminalGrid(22, 75), terminalGridSize(640, 420, 1f, 1f))
+        assertTrue(terminalGridSize(1080, 2200, 3f, 1f).rows in 1..1000)
+        assertTrue(terminalGridSize(1080, 2200, 3f, 1f).cols in 1..1000)
+        assertTrue(terminalGridSize(320, 400, 1f, 2f).cols < terminalGridSize(320, 400, 1f, 1f).cols)
+        assertTrue(terminalGridSize(320, 400, 1f, 2f).rows < terminalGridSize(320, 400, 1f, 1f).rows)
+    }
+
+    @Test fun protectedLinesAreBoundedSingleLineUtf8WithoutControls() {
+        assertTrue(validProtectedTerminalLine("中文"))
+        assertTrue(validProtectedTerminalLine("🙂".repeat(1023)))
+        assertFalse(validProtectedTerminalLine(""))
+        assertFalse(validProtectedTerminalLine("a\nb"))
+        assertFalse(validProtectedTerminalLine("a\u0085b"))
+        assertFalse(validProtectedTerminalLine("x".repeat(4096)))
+        assertFalse(validProtectedTerminalLine("🙂".repeat(1024)))
+        assertTrue(validProtectedTerminalLine("a".repeat(4095))) // CR is the final canonical delimiter
+    }
+
     @Test fun hardwareEnterLeavesImeCompositionAndSelectionCopyAlone() {
         val draft = TextFieldValue("中文")
         val composing = draft.copy(composition = TextRange(0, 2))
@@ -81,6 +178,34 @@ class TerminalInteractionTest {
             assertTrue(runCatching { channel.send("a", "stale", firstEpoch) }.isFailure)
             channel.send("b", "three", channel.binding.generation)
             assertEquals(listOf("a" to "one", "b" to "two", "b" to "three"), sent)
+        } finally {
+            release.complete(Unit)
+            channel.close()
+        }
+    }
+
+    @Test(timeout = 5000) fun cancelledQueuedTerminalInputIsSkippedBeforeItStarts() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val sent = mutableListOf<String>()
+        val channel = TerminalChannel(this) { _, text ->
+            sent.add(text)
+            if (text == "first") {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        try {
+            channel.binding.select("session")
+            val epoch = channel.binding.generation
+            val first = async { channel.send("session", "first", epoch) }
+            entered.await()
+            val queued = async(start = CoroutineStart.UNDISPATCHED) { channel.send("session", "stale", epoch) }
+            queued.cancelAndJoin()
+            release.complete(Unit)
+            first.await()
+            channel.send("session", "current", epoch)
+            assertEquals(listOf("first", "current"), sent)
         } finally {
             release.complete(Unit)
             channel.close()

@@ -1,10 +1,15 @@
 package dev.prootdesk
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 
-/** Bounded, plain-text shell transcript, NOT a VT screen emulator.
+/** Bounded shell transcript with SGR styling, NOT a VT screen emulator.
  * UTF-8 and escape parsing survive arbitrary PTY read boundaries. No escape can perform an
  * external action (OSC clipboard/link/title, device queries and DCS are consumed, never answered).
  * Columns count Unicode code points, not terminal wcwidth cells; full-screen TUIs are unsupported.
@@ -13,7 +18,13 @@ internal class BasicTerminalBuffer(private val maxChars: Int = 128 * 1024, priva
     init { require(maxChars >= 16 && maxLines >= 2) }
     private val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE)
     private var pending = byteArrayOf()
-    private val lines = ArrayDeque<MutableList<Int>>().apply { add(mutableListOf()) }
+    private data class Cell(val codePoint: Int, val foreground: Color = Color.Unspecified, val background: Color = Color.Unspecified,
+        val bold: Boolean = false, val underline: Boolean = false)
+    private val lines = ArrayDeque<MutableList<Cell>>().apply { add(mutableListOf()) }
+    private var foreground = Color.Unspecified
+    private var background = Color.Unspecified
+    private var bold = false
+    private var underline = false
     private var row = 0
     private var col = 0
     private var saved = 0 to 0
@@ -54,14 +65,42 @@ internal class BasicTerminalBuffer(private val maxChars: Int = 128 * 1024, priva
         decoder.reset(); pending = byteArrayOf(); highSurrogate = null
         state = State.TEXT; csi.clear(); stringEsc = false
         lines.clear(); lines.add(mutableListOf()); row = 0; col = 0; saved = 0 to 0
+        foreground = Color.Unspecified; background = Color.Unspecified; bold = false; underline = false
         truncated = true; finished = false
     }
     fun text(): String = buildString {
         lines.forEachIndexed { index, line ->
             if (index != 0) append('\n')
-            line.forEach { appendCodePoint(it) }
+            line.forEach { appendCodePoint(it.codePoint) }
         }
     }
+    fun styledText(): AnnotatedString {
+        val text = StringBuilder()
+        val spans = mutableListOf<AnnotatedString.Range<SpanStyle>>()
+        lines.forEachIndexed { rowIndex, line ->
+            if (rowIndex != 0) text.append('\n')
+            var index = 0
+            while (index < line.size) {
+                val first = line[index]
+                val start = text.length
+                do {
+                    text.appendCodePoint(line[index++].codePoint)
+                } while (index < line.size && first.sameStyle(line[index]))
+                if (first.foreground != Color.Unspecified || first.background != Color.Unspecified || first.bold || first.underline) {
+                    val style = SpanStyle(
+                        color = first.foreground, background = first.background,
+                        fontWeight = if (first.bold) FontWeight.Bold else null,
+                        textDecoration = if (first.underline) TextDecoration.Underline else null,
+                    )
+                    spans.add(AnnotatedString.Range(style, start, text.length))
+                }
+            }
+        }
+        return AnnotatedString(text.toString(), spans)
+    }
+
+    private fun Cell.sameStyle(other: Cell) = foreground == other.foreground && background == other.background &&
+        bold == other.bold && underline == other.underline
 
     private fun consumeChar(ch: Char) {
         val high = highSurrogate
@@ -125,8 +164,8 @@ internal class BasicTerminalBuffer(private val maxChars: Int = 128 * 1024, priva
     private fun put(cp: Int) {
         if (col >= maxColumns) { truncated = true; return }
         val line = lines[row]
-        while (line.size <= col) line.add(32)
-        line[col++] = cp
+        while (line.size <= col) line.add(Cell(32))
+        line[col++] = Cell(cp, foreground, background, bold, underline)
     }
     private fun down() {
         row++
@@ -140,7 +179,43 @@ internal class BasicTerminalBuffer(private val maxChars: Int = 128 * 1024, priva
         val args = raw.split(';').map { it.toIntOrNull()?.coerceIn(0, 4096) ?: 0 }
         fun n(index: Int = 0) = (args.getOrNull(index) ?: 0).coerceAtLeast(1)
         when (command) {
-            'm' -> Unit // Native theme owns the readable foreground/background; SGR styling is intentionally flattened.
+            'm' -> {
+                var i = 0
+                while (i < args.size) {
+                    val code = args[i]
+                    when {
+                        code == 0 -> { foreground = Color.Unspecified; background = Color.Unspecified; bold = false; underline = false }
+                        code == 1 -> bold = true
+                        code == 22 -> bold = false
+                        code == 4 -> underline = true
+                        code == 24 -> underline = false
+                        code == 39 -> foreground = Color.Unspecified
+                        code == 49 -> background = Color.Unspecified
+                        code in 30..37 -> foreground = ansiColor(code - 30)
+                        code in 90..97 -> foreground = ansiColor(code - 90 + 8)
+                        code in 40..47 -> background = ansiColor(code - 40)
+                        code in 100..107 -> background = ansiColor(code - 100 + 8)
+                        code == 38 || code == 48 -> {
+                            val count = when (args.getOrNull(i + 1)) {
+                                5 -> 1
+                                2 -> 3
+                                else -> { unsupported = true; break }
+                            }
+                            val start = i + 2
+                            i += count + 1
+                            if (i >= args.size || (start..i).any { args[it] !in 0..255 }) {
+                                unsupported = true
+                                i++
+                                continue
+                            }
+                            val color = if (count == 1) ansiColor(args[start])
+                                else Color(args[start], args[start + 1], args[start + 2])
+                            if (code == 38) foreground = color else background = color
+                        }
+                    }
+                    i++
+                }
+            }
             'A' -> row = (row - n()).coerceAtLeast(0)
             'B' -> { repeat(minOf(n(), maxLines - 1 - row)) { down() } }
             'C', 'a' -> col = (col + n()).coerceAtMost(maxColumns)
@@ -151,13 +226,13 @@ internal class BasicTerminalBuffer(private val maxChars: Int = 128 * 1024, priva
             'H', 'f', 'd' -> { unsupported = true } // Absolute screen addressing has no faithful meaning in a transcript.
             'K' -> when (args[0]) {
                 0 -> { val line = lines[row]; if (col < line.size) line.subList(col, line.size).clear() }
-                1 -> { val line = lines[row]; for (i in 0..minOf(col, line.lastIndex)) line[i] = 32 }
+                1 -> { val line = lines[row]; for (i in 0..minOf(col, line.lastIndex)) line[i] = Cell(32) }
                 2 -> lines[row].clear()
                 else -> unsupported = true
             }
             'J' -> when (args[0]) {
                 0 -> { if (row < lines.lastIndex) lines.subList(row + 1, lines.size).clear(); val line = lines[row]; if (col < line.size) line.subList(col, line.size).clear() }
-                1 -> { for (i in 0 until row) lines[i].clear(); for (i in 0..minOf(col, lines[row].lastIndex)) lines[row][i] = 32 }
+                1 -> { for (i in 0 until row) lines[i].clear(); for (i in 0..minOf(col, lines[row].lastIndex)) lines[row][i] = Cell(32) }
                 2, 3 -> { lines.clear(); lines.add(mutableListOf()); row = 0; col = 0; saved = 0 to 0 }
                 else -> unsupported = true
             }
@@ -166,14 +241,34 @@ internal class BasicTerminalBuffer(private val maxChars: Int = 128 * 1024, priva
             else -> unsupported = true
         }
     }
+    private fun ansiColor(index: Int): Color {
+        if (index < 16) return palette[index]
+        if (index < 232) {
+            val n = index - 16
+            return Color(levels[n / 36], levels[n / 6 % 6], levels[n % 6])
+        }
+        val gray = 8 + (index - 232) * 10
+        return Color(gray, gray, gray)
+    }
+
+    private companion object {
+        val levels = intArrayOf(0, 95, 135, 175, 215, 255)
+        val palette = arrayOf(
+            Color(0xff000000), Color(0xffcd3131), Color(0xff0dbc79), Color(0xffe5e510),
+            Color(0xff2472c8), Color(0xffbc3fbc), Color(0xff11a8cd), Color(0xffe5e5e5),
+            Color(0xff666666), Color(0xfff14c4c), Color(0xff23d18b), Color(0xfff5f543),
+            Color(0xff3b8eea), Color(0xffd670d6), Color(0xff29b8db), Color(0xffffffff),
+        )
+    }
+
     private fun trim() {
-        var chars = lines.sumOf { line -> line.sumOf { Character.charCount(it) } } + lines.size - 1
+        var chars = lines.sumOf { line -> line.sumOf { Character.charCount(it.codePoint) } } + lines.size - 1
         if (chars > maxChars && lines.size == 1) {
             val line = lines.single()
-            while (line.sumOf { Character.charCount(it) } > maxChars) { line.removeAt(0); col = (col - 1).coerceAtLeast(0); truncated = true }
+            while (line.sumOf { Character.charCount(it.codePoint) } > maxChars) { line.removeAt(0); col = (col - 1).coerceAtLeast(0); truncated = true }
         }
         while (chars > maxChars && lines.size > 1) {
-            chars -= lines.removeFirst().sumOf { Character.charCount(it) } + 1
+            chars -= lines.removeFirst().sumOf { Character.charCount(it.codePoint) } + 1
             row = (row - 1).coerceAtLeast(0); saved = (saved.first - 1).coerceAtLeast(0) to saved.second; truncated = true
         }
     }

@@ -38,6 +38,8 @@ class EngineLifecycleTest {
 
     private class TestContext(private val home: File, private val cache: File, native: File) : ContextWrapper(null) {
         private val info = ApplicationInfo().apply { nativeLibraryDir = native.path }
+        private val lifecyclePrefs = ContainerLifecycleTest.Prefs()
+        override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences = lifecyclePrefs
         override fun getFilesDir(): File = home
         override fun getCacheDir(): File = cache
         override fun getApplicationInfo(): ApplicationInfo = info
@@ -148,6 +150,69 @@ class EngineLifecycleTest {
     }
     private suspend fun stopped(id: String): ContainerRecord = withTimeout(5000) {
         engine.containers.first { rows -> rows.any { it.id == id && it.state == Status.STOPPED } }.first { it.id == id }
+    }
+
+    @Test fun scheduledStopCancelsPendingRetryAndADeletedPolicyCannotReturn() = runBlocking {
+        val id = container()
+        val policy = ContainerLifecyclePolicy(restartAfterFailure = true)
+        engine.setLifecyclePolicy(id, policy)
+        engine.start(id)
+        mains.single().finish(137)
+        engine.awaitExitCleanup()
+        assertEquals(Status.STOPPED, engine.containers.value.single().state)
+        assertEquals(1, engine.activityCount())
+        assertTrue(engine.automate(id, AutomationAction.STOP) { true })
+        assertEquals(0, engine.activityCount())
+        engine.removeContainer(id)
+        assertFalse(engine.lifecycleSettings.policies.value.containsKey(id))
+        assertTrue(runCatching { engine.setLifecyclePolicy(id, policy) }.isFailure)
+        assertFalse(engine.automate(id, AutomationAction.START) { true })
+        assertEquals(1, mains.size)
+    }
+
+    @Test fun pausedAutomaticStartStaysPausedAndManualStopNeverTriggersRetry() = runBlocking {
+        val id = container()
+        engine.setLifecyclePolicy(id, ContainerLifecyclePolicy(startOnAppLaunch = true, restartAfterFailure = true))
+        engine.pauseAutomation()
+        engine.restoreAutomation(boot = false, appLaunch = true)
+        assertTrue(engine.lifecycleSettings.automationPaused.value)
+        assertFalse(engine.automate(id, AutomationAction.START) { true })
+        assertTrue(mains.isEmpty())
+        engine.resumeAutomation()
+        assertTrue(engine.automate(id, AutomationAction.START) { true })
+        engine.stop(id)
+        engine.awaitExitCleanup()
+        assertEquals(0, engine.activityCount())
+        assertEquals(1, mains.size)
+    }
+
+    @Test fun automaticRestartRechecksValidityAfterStopping() = runBlocking {
+        val id = container()
+        engine.start(id)
+        var valid = true
+        mains.single().onDestroy = { valid = false }
+        assertFalse(engine.automate(id, AutomationAction.RESTART) { valid })
+        assertEquals(Status.STOPPED, engine.containers.value.single().state)
+        assertEquals(0, engine.activityCount())
+        assertEquals(1, mains.size)
+    }
+
+    @Test fun failureRetriesOnceThenDisablingPolicyCancelsTheNextRetry() = runBlocking {
+        val id = container()
+        engine.setLifecyclePolicy(id, ContainerLifecyclePolicy(restartAfterFailure = true))
+        engine.start(id)
+        mains.single().finish(137)
+        engine.awaitExitCleanup()
+        withTimeout(6000) { engine.containers.first { rows -> rows.any { it.id == id && it.state == Status.RUNNING } } }
+        assertEquals(2, mains.size)
+        // RUNNING is published just before exit monitoring is installed; cross the
+        // container lock before finishing this second process.
+        engine.setLifecyclePolicy(id, ContainerLifecyclePolicy(restartAfterFailure = true))
+        mains.last().finish(137)
+        engine.awaitExitCleanup()
+        assertEquals(1, engine.activityCount())
+        engine.setLifecyclePolicy(id, ContainerLifecyclePolicy())
+        assertEquals(0, engine.activityCount())
     }
 
     @Test fun reviewSharedVolumeSurvivesFailedStart() = runBlocking {

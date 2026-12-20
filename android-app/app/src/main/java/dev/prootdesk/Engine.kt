@@ -51,6 +51,12 @@ class Engine internal constructor(
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val home = context.filesDir
+    internal val lifecycleSettings = ContainerLifecycleSettings(context)
+    private val launchPoliciesApplied = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val automaticRestarts = ConcurrentHashMap<String, Job>()
+    private val automaticRestartAttempts = ConcurrentHashMap<String, Int>()
+    private val requestedStops = ConcurrentHashMap.newKeySet<Process>()
+    @Volatile private var automationClosing = false
     private val imageRoot = File(home, "images").apply { mkdirs() }
     private val containerRoot = File(home, "containers").apply { mkdirs() }
     private val volumeMutex = Mutex()
@@ -78,6 +84,8 @@ class Engine internal constructor(
     private val downloadSettings = DownloadSettings(home)
     private val pullTaskStore = PullTaskStore(home)
     private val createTaskStore = CreateTaskStore(home)
+    // Workers are registered before crossing this gate. Only cleanup holds it during IO.
+    private val pullCacheMutex = Mutex()
     private val createJobs = ConcurrentHashMap<String, Job>()
     private val createRegistryLock = Any()
     private var createAccepting = true
@@ -101,7 +109,7 @@ class Engine internal constructor(
     internal val nativeTerminalUiState: NativeTerminalUiState get() = terminalUiStateDelegate.value
     val terminalSessions: kotlinx.coroutines.flow.StateFlow<List<TerminalSessionRecord>> get() = terminalStore.sessions
     internal var terminalInputAckTimeoutMs: Long = 5000
-    private class TerminalInput(val bytes: Int, val accepted: CompletableDeferred<Unit> = CompletableDeferred())
+    private class TerminalInput(val bytes: Int, val protectedLine: Boolean, val accepted: CompletableDeferred<Unit> = CompletableDeferred())
     private class TerminalRun(val id: String, val containerId: String, val process: Process) {
         val ready = CompletableDeferred<Unit>()
         val writerMutex = Mutex()
@@ -363,7 +371,167 @@ class Engine internal constructor(
             if (strict) throw e
         }
     }
-    fun activityCount(): Int = processes.size + sessions.values.sumOf { it.size } + createJobs.size + synchronized(this) { activeTasks } + unreapedCores.size + transferIo.pendingCount
+    fun activityCount(): Int = processes.size + sessions.values.sumOf { it.size } + createJobs.size + automaticRestarts.size + synchronized(this) { activeTasks } + unreapedCores.size + transferIo.pendingCount
+
+    /** Apply launch choices once per process, even if Android recreates the Activity. */
+    fun startConfiguredContainers() {
+        if (!launchPoliciesApplied.compareAndSet(false, true)) return
+        scope.launch { restoreAutomation(boot = false, appLaunch = true) }
+    }
+
+    private fun knownContainerIds() = containers.value.mapTo(hashSetOf()) { it.id }
+
+    internal fun restoreAutomation(boot: Boolean, appLaunch: Boolean = false) {
+        runCatching { lifecycleSettings.reconcile(knownContainerIds()) }
+            .onFailure { clientEvent("自动化定时任务恢复失败", true) }
+        if ((!boot && !appLaunch) || lifecycleSettings.automationPaused.value) return
+        val generation = lifecycleSettings.pauseGeneration
+        val ids = ContainerLifecyclePolicyRules.startupCandidates(containers.value, lifecycleSettings.policies.value, boot)
+        if (ids.isEmpty()) return
+        dispatchAutomation {
+            for (id in ids) {
+                if (lifecycleSettings.automationPaused.value || generation != lifecycleSettings.pauseGeneration) break
+                try {
+                    automate(id, AutomationAction.START) {
+                        val policy = lifecycleSettings.policies.value[id]
+                        generation == lifecycleSettings.pauseGeneration &&
+                            (if (boot) policy?.startOnDeviceBoot else policy?.startOnAppLaunch) == true
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    clientEvent("自动启动容器失败（${error.javaClass.simpleName}）", true)
+                }
+            }
+        }
+    }
+
+    internal fun runScheduledAction(id: String) {
+        val generation = lifecycleSettings.pauseGeneration
+        val row = lifecycleSettings.claim(id, knownContainerIds()) ?: return
+        dispatchAutomation {
+            automate(row.containerId, row.action) {
+                lifecycleSettings.pauseGeneration == generation && lifecycleSettings.schedules.value.any { it === row }
+            }
+        }
+    }
+
+    /** Request foreground ownership before the receiver returns, without waiting for process IO. */
+    private fun dispatchAutomation(work: suspend () -> Unit) {
+        synchronized(this) { activeTasks++ }
+        try {
+            service(strict = true)
+        } catch (error: Exception) {
+            synchronized(this) { activeTasks-- }
+            clientEvent("系统未允许启动自动化前台服务（${error.javaClass.simpleName}）", true)
+            return
+        }
+        scope.launch {
+            try { work() }
+            catch (error: CancellationException) { throw error }
+            catch (error: Exception) { clientEvent("执行自动化任务失败（${error.javaClass.simpleName}）", true) }
+        }.invokeOnCompletion {
+            synchronized(this) { activeTasks-- }
+            service()
+        }
+    }
+
+    internal suspend fun automate(id: String, action: AutomationAction, valid: () -> Boolean): Boolean = lock(id).withLock {
+        val row = containers.value.find { it.id == id } ?: return@withLock false
+        fun permitted() = !automationClosing && !lifecycleSettings.automationPaused.value && valid() &&
+            !upgradeRuns.containsKey(id) && row.supersededById.isNullOrBlank()
+        if (!permitted() || row.state !in setOf(Status.RUNNING, Status.STOPPED)) return@withLock false
+        when (action) {
+            AutomationAction.START -> if (row.state == Status.STOPPED) {
+                cancelAutomaticRestart(id)
+                startLocked(id)
+            }
+            AutomationAction.STOP -> {
+                // A failed container can be stopped while an automatic retry is still pending.
+                if (row.state == Status.RUNNING) stopLocked(id) else cancelAutomaticRestart(id)
+            }
+            AutomationAction.RESTART -> {
+                if (row.state == Status.RUNNING) stopLocked(id) else cancelAutomaticRestart(id)
+                if (!permitted()) return@withLock false
+                startLocked(id)
+            }
+        }
+        true
+    }
+
+    internal suspend fun setLifecyclePolicy(id: String, policy: ContainerLifecyclePolicy) = lock(id).withLock {
+        requireContainer(id)
+        lifecycleSettings.set(id, policy)
+        if (!policy.restartAfterFailure) cancelAutomaticRestart(id)
+        service()
+    }
+
+    internal suspend fun saveSchedule(row: ContainerSchedule) = lock(row.containerId).withLock {
+        requireContainer(row.containerId)
+        lifecycleSettings.saveSchedule(row)
+    }
+
+    internal fun resumeAutomation() {
+        try { lifecycleSettings.resumeAll(knownContainerIds()) } finally { service() }
+    }
+
+    internal fun pauseAutomation() {
+        try { lifecycleSettings.pauseAll() }
+        catch (_: Exception) { clientEvent("无法持久保存暂停状态或撤销全部闹钟，本次运行仍暂停自动化", true) }
+        finally {
+            cancelAllAutomaticRestarts()
+            service()
+        }
+    }
+
+    private fun cancelAllAutomaticRestarts() = synchronized(automaticRestarts) {
+        automaticRestarts.values.toList().forEach { it.cancel() }
+        automaticRestarts.clear()
+        automaticRestartAttempts.clear()
+    }
+
+    private fun cancelAutomaticRestart(id: String) {
+        automaticRestartAttempts.remove(id)
+        automaticRestarts.remove(id)?.let { it.cancel(); service() }
+    }
+
+    /** Caller holds this container's lock throughout registration. */
+    private fun scheduleAutomaticRestart(id: String, exitCode: Int) {
+        synchronized(automaticRestarts) {
+            if (automationClosing || lifecycleSettings.automationPaused.value || automaticRestarts.containsKey(id)) return
+            val enabled = lifecycleSettings.policies.value[id]?.restartAfterFailure == true
+            val previousAttempts = automaticRestartAttempts[id] ?: 0
+            if (!ContainerLifecyclePolicyRules.shouldRestart(exitCode, enabled, previousAttempts)) return
+            val nextAttempt = previousAttempts + 1
+            val waitMs = ContainerLifecyclePolicyRules.restartDelayMs(nextAttempt) ?: return
+            automaticRestartAttempts[id] = nextAttempt
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                delay(waitMs)
+                lock(id).withLock {
+                    if (automationClosing || lifecycleSettings.automationPaused.value ||
+                        lifecycleSettings.policies.value[id]?.restartAfterFailure != true ||
+                        upgradeRuns.containsKey(id) || automaticRestarts[id] !== currentCoroutineContext()[Job]) return@withLock
+                    val row = containers.value.firstOrNull { it.id == id } ?: return@withLock
+                    if (row.state == Status.STOPPED && row.supersededById.isNullOrBlank()) {
+                        try { startLocked(id) }
+                        catch (error: CancellationException) { throw error }
+                        catch (error: Exception) {
+                            clientEvent("容器异常退出后自动重启失败（${error.javaClass.simpleName}）", true)
+                        } finally {
+                            // An immediate exit can claim the next retry as soon as we unlock.
+                            automaticRestarts.remove(id, currentCoroutineContext().job)
+                        }
+                    }
+                }
+            }
+            automaticRestarts[id] = job
+            job.invokeOnCompletion {
+                automaticRestarts.remove(id, job)
+                service()
+            }
+            job.start()
+        }
+    }
     internal fun execProcessCount(): Int = sessions.values.sumOf { it.size }
     private suspend fun awaitProcessExit(p: Process): Int {
         while (p.isAlive) delay(20)
@@ -535,6 +703,7 @@ class Engine internal constructor(
             java.nio.file.Files.isDirectory(File(d, "rootfs").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
     }.getOrDefault(false)
     private suspend fun runPull(run: PullRun) {
+        pullCacheMutex.withLock { currentCoroutineContext().ensureActive() }
         val id = run.id; val task = pullTaskStore.get(id)
         var pullExecuted = false
         try {
@@ -569,6 +738,21 @@ class Engine internal constructor(
                 }
             }
             if (run.stopRequested || !ready || !reaped) throw e
+        }
+    }
+    internal suspend fun storageReport(availableBytes: Long): StorageReport = withContext(Dispatchers.IO) {
+        val scanContext = currentCoroutineContext()
+        StorageInventory.scan(home, availableBytes, pullTasks.value) { scanContext.ensureActive() }
+    }
+
+    /** Explicitly removes only verified digest cache files, never images or task records. */
+    internal suspend fun clearDownloadCache(preview: CachePreview): Long = withContext(Dispatchers.IO) {
+        if (!pullCacheMutex.tryLock()) throw CacheBusy()
+        try {
+            if (pullRuns.isNotEmpty()) throw CacheBusy()
+            StorageInventory.clear(home, pullTasks.value, preview)
+        } finally {
+            pullCacheMutex.unlock()
         }
     }
     private suspend fun resumeRun(id: String): PullRun = lock("pull-control-$id").withLock {
@@ -1339,6 +1523,7 @@ class Engine internal constructor(
         try { save(File(dir(id), "meta.json"), meta(id).put("exitCode", code)) }
         catch (e: Exception) { task("[metadata $id] ${e.message}"); warning = "Metadata write failed: ${e.message}" }
         state(id, Status.STOPPED, code, warning)
+        if (!requestedStops.remove(p)) scheduleAutomaticRestart(id, code)
         service()
     }
     private suspend fun startLocked(id: String, allowSuperseded: Boolean = false, allowDataReservation: Boolean = false) {
@@ -1408,7 +1593,9 @@ class Engine internal constructor(
             throw e
         }
     }
-    suspend fun start(id: String) = withContext(Dispatchers.IO) { lock(id).withLock { startLocked(id) } }
+    suspend fun start(id: String) = withContext(Dispatchers.IO) {
+        lock(id).withLock { cancelAutomaticRestart(id); startLocked(id) }
+    }
     private suspend fun terminate(p: Process, deadline: Long = System.nanoTime() + 2_500_000_000L) {
         check(withTimeoutOrNull(remaining(deadline)) {
             terminationLocks.computeIfAbsent(p) { Mutex() }.withLock {
@@ -1442,7 +1629,11 @@ class Engine internal constructor(
         } == true) { "进程树停止/回收未确认；保留运行归属，可重试停止" }
     }
     private suspend fun stopLocked(id: String) = withContext(NonCancellable) {
+        cancelAutomaticRestart(id)
         val p = processes[id]
+        // Keep the stop intent through timeouts. A later exit callback for this exact
+        // process must not treat its non-zero exit as a new failure.
+        if (p != null) requestedStops.add(p)
         val deadline = System.nanoTime() + 4_000_000_000L
         // Publish stop to the WHOLE generation before waiting for any one of its
         // main/exec/PTY processes. N sessions share one deadline, not N timeouts.
@@ -1466,8 +1657,12 @@ class Engine internal constructor(
             service()
         }
     }
-    suspend fun stop(id: String) = withContext(Dispatchers.IO) { lock(id).withLock { stopLocked(id) } }
-    suspend fun restart(id: String) = withContext(Dispatchers.IO) { lock(id).withLock { stopLocked(id); startLocked(id) } }
+    suspend fun stop(id: String) = withContext(Dispatchers.IO) {
+        lock(id).withLock { stopLocked(id) }
+    }
+    suspend fun restart(id: String) = withContext(Dispatchers.IO) {
+        lock(id).withLock { stopLocked(id); startLocked(id) }
+    }
     // Persist the intent on the retained source before retiring its candidate. A
     // same-parent rename is the commit point. Recovery never starts a process or
     // deletes a live container by inferring intent from a missing directory.
@@ -1537,7 +1732,12 @@ class Engine internal constructor(
                     try { volumeStore.deleteExclusiveSources(containerRoot, cleanup) }
                     catch (e: Exception) { throw IllegalStateException("容器已删除，但挂载数据未全部清理，请检查卷和映射来源", e) }
                 }
-            } finally { inventory.withLock { refresh() } }
+            } finally {
+                if (Files.notExists(dir(id).toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    runCatching { lifecycleSettings.remove(id) }.onFailure { clientEvent("容器已删除，自动化设置清理失败", true) }
+                }
+                inventory.withLock { refresh() }
+            }
         }
     }
     suspend fun removeContainer(id: String) = removeContainer(id, null)
@@ -1670,6 +1870,31 @@ class Engine internal constructor(
         }
     }
 
+    private suspend fun packContainer(id: String, archive: File, maxBytes: Long,
+        onProgress: (ContainerTransferProgress) -> Unit, transaction: File? = null,
+    ): Long {
+        onProgress(ContainerTransferProgress("pack", 0))
+        withFileNamespace(id, true) { ns, manifest ->
+            if (isContainerActive(id)) throw BackupConflict("请先停止容器")
+            config(dir(id))
+            val paths = ns.mounts.map { it.source.canonicalFile }
+            volumeStore.requireBackupIsolation(paths, (processes.keys + sessions.keys).filter(::isContainerActive), ::configuredMounts)
+            val targets = listOfNotNull(dir(id).absolutePath, archive.path, transaction?.path) + paths.map { it.path }
+            core(listOf("container-backup", manifest.path, archive.path), namespaceTargets = targets) { event ->
+                event.archiveProgress("pack")?.let {
+                    if (it.bytes > maxBytes) throw ArchiveSizeExceeded()
+                    onProgress(it)
+                }
+            }
+        }
+        check(archive.canonicalFile == archive.absoluteFile && Files.isRegularFile(archive.toPath(), LinkOption.NOFOLLOW_LINKS))
+        val length = archive.length()
+        if (length > maxBytes) throw ArchiveSizeExceeded()
+        check(length > 0L)
+        currentCoroutineContext().ensureActive()
+        return length
+    }
+
     private suspend fun backupContainerTo(id: String, maxBytes: Long, onProgress: (ContainerTransferProgress) -> Unit,
         progress: (String) -> Unit, deliver: suspend (File, (Long) -> Unit) -> Unit,
     ) = withContext(Dispatchers.IO) {
@@ -1677,28 +1902,20 @@ class Engine internal constructor(
             val archive = transferTemp()
             try {
                 progress("pack")
-                onProgress(ContainerTransferProgress("pack", 0))
-                withFileNamespace(id, true) { ns, manifest ->
-                    if (isContainerActive(id)) throw BackupConflict("请先停止容器")
-                    config(dir(id))
-                    val paths = ns.mounts.map { it.source.canonicalFile }
-                    volumeStore.requireBackupIsolation(paths, (processes.keys + sessions.keys).filter(::isContainerActive), ::configuredMounts)
-                    core(listOf("container-backup", manifest.path, archive.path),
-                        namespaceTargets = listOf(dir(id).absolutePath, archive.path) + paths.map { it.path }) { event ->
-                        event.archiveProgress("pack")?.let {
-                            if (it.bytes > maxBytes) throw ArchiveSizeExceeded()
-                            onProgress(it)
-                        }
-                    }
-                }
-                val length = archive.length()
-                if (length > maxBytes) throw ArchiveSizeExceeded()
-                check(length > 0L)
+                val length = packContainer(id, archive, maxBytes, onProgress)
                 progress("write")
+                onProgress(ContainerTransferProgress("write", 0, length))
                 currentCoroutineContext().ensureActive()
                 deliver(archive) { bytes -> onProgress(ContainerTransferProgress("write", bytes, length)) }
             } finally { cleanupFileTemps(archive) }
         }
+    }
+
+    internal suspend fun cloneContainer(id: String, name: String,
+        onProgress: (ContainerTransferProgress) -> Unit = {}, progress: (String) -> Unit = {},
+    ): String = restoreContainerFrom(name, onProgress, progress, {}, initialStage = "pack") { archive ->
+        // Keep the sole archive inside the restore transaction so a restart can account for it.
+        packContainer(id, archive, 10L shl 30, onProgress, transaction = archive.parentFile)
     }
 
     internal suspend fun restoreContainer(uri: Uri, name: String,
@@ -1730,7 +1947,8 @@ class Engine internal constructor(
     }
 
     private suspend fun restoreContainerFrom(name: String, onProgress: (ContainerTransferProgress) -> Unit,
-        progress: (String) -> Unit, onPublished: (String) -> Unit, receive: suspend (File) -> Unit,
+        progress: (String) -> Unit, onPublished: (String) -> Unit, initialStage: String = "read",
+        receive: suspend (File) -> Unit,
     ): String = withContext(Dispatchers.IO) {
         val label = name.trim()
         require(label.isNotBlank() && label.none { it.isISOControl() }) { "容器名称无效" }
@@ -1746,7 +1964,7 @@ class Engine internal constructor(
             try {
                 tx.begin()
                 removeWork = true
-                progress("read")
+                progress(initialStage)
                 receive(archive)
                 progress("unpack")
                 onProgress(ContainerTransferProgress("unpack", 0, archive.length()))
@@ -2069,7 +2287,7 @@ class Engine internal constructor(
                 val data = java.util.Base64.getDecoder().decode(event.getString("dataBase64")); require(data.size <= 65536)
                 terminalStore.append(run.id, data)
             }
-            "input-accepted" -> synchronized(run.inputLock) {
+            "input-accepted", "input-refused" -> synchronized(run.inputLock) {
                 // Once failure/close has abandoned pending input, a late ACK cannot revive it or corrupt cleanup.
                 if (run.stopping || run.error != null) return@synchronized
                 val request = event.opt("requestId")
@@ -2078,6 +2296,12 @@ class Engine internal constructor(
                     (bytes is Int || bytes is Long) && (bytes as Number).toLong() in 0..65536) { "PTY输入确认协议错误：无效requestId或bytes" }
                 val requestId = (request as Number).toLong()
                 val pending = run.pendingInputs[requestId] ?: error("PTY输入确认协议错误：未知或重复requestId")
+                if (event.getString("type") == "input-refused") {
+                    require(pending.protectedLine && (bytes as Number).toLong() == 0L)
+                    run.pendingInputs.remove(requestId)
+                    pending.accepted.completeExceptionally(ProtectedTerminalInputRefused())
+                    return@synchronized
+                }
                 require((bytes as Number).toLong() == pending.bytes.toLong()) { "PTY输入确认协议错误：字节数不匹配" }
                 terminalStore.inputAccepted(run.id, pending.bytes)
                 run.pendingInputs.remove(requestId)
@@ -2108,20 +2332,30 @@ class Engine internal constructor(
     private suspend fun terminalFrame(run: TerminalRun, event: JSONObject) = run.writerMutex.withLock { terminalFrameLocked(run, event) }
     private suspend fun terminalAction(sessionId: String, event: JSONObject) = withContext(Dispatchers.IO) {
         val run = terminalRuns[sessionId] ?: error("终端不在运行")
-        try { terminalFrame(run, event) }
+        // A viewport can disappear during a resize. Complete an in-flight frame so a UI
+        // cancellation never interrupts JSONL halfway through or shuts down the PTY.
+        try { withContext(NonCancellable) { terminalFrame(run, event) } }
         catch (e: Exception) {
             run.error = e.message ?: "终端输入失败"
             withContext(NonCancellable) { runCatching { lock(run.containerId).withLock { finishTerminal(run, requested = true) } }.onFailure { e.addSuppressed(it) } }
             throw e
         }
     }
-    suspend fun sendTerminalInput(sessionId: String, input: String) = withContext(Dispatchers.IO) {
+    suspend fun sendTerminalInput(sessionId: String, input: String) =
+        sendTerminalFrameInput(sessionId, input, protectedLine = false)
+
+    internal suspend fun sendProtectedTerminalLine(sessionId: String, line: String) {
+        require(validProtectedTerminalLine(line))
+        sendTerminalFrameInput(sessionId, line + "\r", protectedLine = true)
+    }
+
+    private suspend fun sendTerminalFrameInput(sessionId: String, input: String, protectedLine: Boolean) = withContext(Dispatchers.IO) {
         val bytes = input.toByteArray(Charsets.UTF_8); require(bytes.size <= 65536) { "单次终端输入不能超过65536字节" }
         require(terminalInputAckTimeoutMs > 0)
         val run = terminalRuns[sessionId] ?: error("终端不在运行")
         try {
             run.writerMutex.withLock {
-                val pending = TerminalInput(bytes.size)
+                val pending = TerminalInput(bytes.size, protectedLine)
                 val requestId = synchronized(run.inputLock) {
                     check(!run.stopping && run.error == null && run.process.isAlive && terminalRuns[sessionId] === run) { "终端已经关闭、失败或正在收尾" }
                     check(run.nextInputRequestId > 0 && run.nextInputRequestId < Long.MAX_VALUE) { "PTY输入requestId已耗尽" }
@@ -2132,12 +2366,14 @@ class Engine internal constructor(
                     next
                 }
                 try {
-                    terminalFrameLocked(run, JSONObject().put("type", "input").put("requestId", requestId)
+                    terminalFrameLocked(run, JSONObject().put("type", if (protectedLine) "protected-input" else "input").put("requestId", requestId)
                         .put("dataBase64", java.util.Base64.getEncoder().encodeToString(bytes)))
                     try { withTimeout(terminalInputAckTimeoutMs) { pending.accepted.await() } }
                     catch (e: TimeoutCancellationException) {
                         throw IllegalStateException("PTY输入确认超时，结果未知；不得自动重发", e)
                     }
+                } catch (e: ProtectedTerminalInputRefused) {
+                    throw e
                 } catch (e: Exception) {
                     val failure = if (e is TimeoutCancellationException)
                         IllegalStateException("PTY输入提交超时，结果未知；不得自动重发", e) else e
@@ -2148,6 +2384,9 @@ class Engine internal constructor(
                     synchronized(run.inputLock) { run.pendingInputs.remove(requestId) }
                 }
             }
+        } catch (e: ProtectedTerminalInputRefused) {
+            // The master wrote no bytes. Leave the session running, without a retry.
+            throw e
         } catch (e: Exception) {
             run.error = e.message ?: "终端输入失败，结果未知；不得自动重发"
             failTerminalInputs(run, IllegalStateException("终端输入结果未知：${run.error}", e))
@@ -2240,7 +2479,9 @@ class Engine internal constructor(
         val targets = listOf(namespace.rootfs.canonicalPath, manifest.canonicalPath) + namespace.mounts.map { it.source.canonicalPath } + temps.map { it.canonicalPath }
         core(listOf("fs-$operation", manifest.canonicalPath) + args, namespaceTargets = targets) { value ->
             if (value.optString("stage") == "fs" && value.optString("type") == "error") {
-                throw browserFileFailure(value.optString("message"))
+                val failure = browserFileFailure(value.optString("message"))
+                if (operation == "batch") throw BatchFileFailure(value.optInt("completed", 0), failure.hint)
+                throw failure
             }
             if (value.optString("stage") == "fs" && value.optString("type") == operation) {
                 require(event == null) { "重复文件操作结果" }; event = value
@@ -2264,7 +2505,8 @@ class Engine internal constructor(
                 val kind = e.getString("kind"); require(kind in listOf("file", "directory", "symlink"))
                 val size = e.getLong("size"); require(size >= 0)
                 val mode = e.getString("mode"); require(mode.matches(Regex("0?[0-7]{3,4}")))
-                ContainerFileEntry(e.getString("name"), entryPath, kind, size, mode, e.getLong("modifiedMs"), e.getBoolean("mounted"))
+                ContainerFileEntry(e.getString("name"), entryPath, kind, size, mode, e.getLong("modifiedMs"),
+                    e.getBoolean("mounted"), e.optString("identity", ""))
             }
             val total = value.getInt("total"); require(total >= 0)
             val next = if (value.isNull("nextOffset")) null else value.getInt("nextOffset").also { require(it > offset && it <= total) }
@@ -2344,6 +2586,23 @@ class Engine internal constructor(
     suspend fun renameContainerPath(id: String, from: String, to: String) {
         withFileNamespace(id, true) { namespace, manifest -> fsOperation(namespace, manifest, "rename", listOf(namespace.requireMutation(from), namespace.requireMutation(to))) }
     }
+    internal suspend fun batchContainerFiles(
+        id: String,
+        entries: List<ContainerFileEntry>,
+        action: BatchAction,
+        target: String = "",
+        confirmedDelete: Boolean = false,
+    ) {
+        withFileNamespace(id, true) { namespace, manifest ->
+            val request = selectionRequest(namespace, entries, action, target, confirmedDelete)
+            val input = transferTemp()
+            try {
+                writePrivateTemp(input, request.toString().toByteArray())
+                val result = fsOperation(namespace, manifest, "batch", listOf(input.canonicalPath), listOf(input))
+                check(result.getInt("completed") == entries.size) { "批量操作未确认完成" }
+            } finally { cleanupFileTemps(input) }
+        }
+    }
     suspend fun deleteContainerPath(id: String, path: String, recursive: Boolean = false) {
         withFileNamespace(id, true) { namespace, manifest -> fsOperation(namespace, manifest, "delete", listOf(namespace.requireMutation(path), recursive.toString())) }
     }
@@ -2399,9 +2658,16 @@ class Engine internal constructor(
             }
         }
     }
-    fun stopAll() { scope.launch { (processes.keys + sessions.keys).toSet().forEach { runCatching { stop(it) }.onFailure { e -> task("[stop $it] ${e.message}") } } } }
+    internal fun stopAll() { scope.launch {
+        (containers.value.map { it.id } + processes.keys + sessions.keys).toSet().forEach { id ->
+            runCatching { lock(id).withLock { if (processes.containsKey(id) || !sessions[id].isNullOrEmpty()) stopLocked(id) } }
+                .onFailure { e -> task("[stop $id] ${e.javaClass.simpleName}") }
+        }
+    } }
     internal suspend fun awaitExitCleanup() { exitJobs.entries.filter { !it.key.isAlive }.forEach { it.value.join() } }
     internal suspend fun shutdown() = withContext(NonCancellable) {
+        automationClosing = true
+        cancelAllAutomaticRestarts()
         if (terminalUiStateDelegate.isInitialized()) terminalUiStateDelegate.value.close()
         val creating = synchronized(createRegistryLock) {
             createAccepting = false

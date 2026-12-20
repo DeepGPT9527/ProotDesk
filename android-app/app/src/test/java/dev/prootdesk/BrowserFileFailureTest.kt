@@ -23,6 +23,14 @@ class BrowserFileFailureTest {
         }
     }
 
+    @Test fun batchFailuresRetainTheCauseAndCompletedCount() {
+        val failure = BatchFileFailure(2, R.string.files_exists)
+        assertEquals(2, failure.completed)
+        assertEquals(R.string.files_exists, fileErrorHint(failure))
+        assertEquals(R.string.files_changed, browserFileFailure("selected entry changed").hint)
+        assertEquals(R.string.files_batch_limit, browserFileFailure("archive selection limit exceeded").hint)
+    }
+
     @Test fun explainsProviderAndUpgradeErrors() {
         assertEquals(R.string.mapping_unavailable, fileErrorHint(MappingSourceUnavailable("private-path")))
         assertEquals(R.string.files_denied, fileErrorHint(FileNotFoundException("Permission denied")))

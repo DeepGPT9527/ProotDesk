@@ -11,6 +11,8 @@
     <string name="tool_title_container_stop">Stop containers</string>
     <string name="tool_title_container_restart">Restart containers</string>
     <string name="tool_title_container_remove">Delete containers</string>
+    <string name="tool_title_container_backup">Back up containers and data</string>
+    <string name="tool_title_container_restore">Restore containers and data</string>
     <string name="tool_title_container_defaults">Container defaults</string>
     <string name="tool_title_container_config_read">View configuration</string>
     <string name="tool_title_container_config_write">Edit configuration</string>

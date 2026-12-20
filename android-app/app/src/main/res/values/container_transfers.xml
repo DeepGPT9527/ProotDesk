@@ -22,5 +22,21 @@
     <string name="restore_cancelled">Restore cancelled. Check the container list before retrying.</string>
     <string name="transfer_picker_failed">Could not open the file picker. Check that a system file manager is available.</string>
     <string name="transfer_cancelling">Cancelling and cleaning up…</string>
-    <string name="transfer_wait">Keep this screen open. Large backups may take several minutes.</string>
+    <string name="transfer_wait">You can switch apps. Keep ProotDesk running until the transfer finishes.</string>
+    <string name="transfer_busy">Another container transfer is in progress.</string>
+    <string name="transfer_shared">Stop this container and other containers sharing its data, then retry.</string>
+    <string name="transfer_limit">Choose a container backup of up to 10 GiB.</string>
+    <string name="transfer_bytes_unknown">Archive data processed · %1$s</string>
+    <string name="transfer_bytes_known">This stage · %1$s / %2$s · %3$s</string>
+    <string name="restore_review_count">Restore tasks to review · %1$d</string>
+    <string name="restore_review_blocked">Cannot verify ownership. Data is preserved. Check storage and configuration before checking again.</string>
+    <string name="restore_review_published">The staging directory has already moved or is missing. Keep the container and all data sources.</string>
+    <string name="restore_review_temp">Restore stopped before moving data. Check the original backup before cleanup.</string>
+    <string name="restore_review_sources">Incomplete restore. %1$d unreferenced sources can be removed. %2$d sources will be kept.</string>
+    <string name="restore_review_cleanup">Clean up leftovers</string>
+    <string name="restore_review_more">Show more</string>
+    <string name="restore_review_private">Remove only private temporary files and this task record. The backup and all mounted data will be kept.</string>
+    <string name="restore_review_delete">Permanently remove the incomplete container, its temporary files and %1$d unreferenced sources. Keep %2$d protected sources. Verify your original backup first.</string>
+    <string name="restore_review_confirm">Clean up restore files?</string>
+    <string name="restore_review_failed">Cleanup was interrupted or the data changed. Check storage and review references again.</string>
 </resources>

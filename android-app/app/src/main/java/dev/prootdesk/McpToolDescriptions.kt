@@ -17,6 +17,8 @@ internal fun mcpToolDescriptionRes(name: String): Int = when (name) {
     "container_stop" -> R.string.mcp_tool_desc_container_stop
     "container_restart" -> R.string.mcp_tool_desc_container_restart
     "container_remove" -> R.string.mcp_tool_desc_container_remove
+    "container_backup" -> R.string.mcp_tool_desc_container_backup
+    "container_restore" -> R.string.mcp_tool_desc_container_restore
     "container_defaults" -> R.string.mcp_tool_desc_container_defaults
     "container_config_read" -> R.string.mcp_tool_desc_container_config_read
     "container_config_write" -> R.string.mcp_tool_desc_container_config_write
@@ -78,6 +80,8 @@ internal fun mcpToolTitleRes(name: String): Int = when (name) {
     "container_stop" -> R.string.tool_title_container_stop
     "container_restart" -> R.string.tool_title_container_restart
     "container_remove" -> R.string.tool_title_container_remove
+    "container_backup" -> R.string.tool_title_container_backup
+    "container_restore" -> R.string.tool_title_container_restore
     "container_defaults" -> R.string.tool_title_container_defaults
     "container_config_read" -> R.string.tool_title_container_config_read
     "container_config_write" -> R.string.tool_title_container_config_write

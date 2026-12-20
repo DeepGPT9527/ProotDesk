@@ -1,8 +1,16 @@
-# Container files
+# Container files · 0.0.3
+
+## Browsing and editing
+
+ProotDesk clears entries when you change or refresh a directory. Only a successful read updates the recent directory. **Retry folder** starts at the first page. If a later page fails, the earlier entries stay visible. Retry that page for a temporary failure. If counts changed or paths overlap, refresh the folder to avoid merging inconsistent pages. A late page from an earlier visit cannot replace the current results or its error message.
+
+Use **Retry reading file** to reopen a failed preview. Editing is limited to complete UTF-8 previews. If a save fails or is interrupted, the editor keeps the draft and the SHA256 from the original read. **Retry save** asks for confirmation again. A changed file still fails the hash check. Copy your edits elsewhere before discarding the draft and reopening the file to compare versions. No failed write is automatically replayed.
+
+[BrowserInteractionTest](../android-app/app/src/test/java/dev/prootdesk/BrowserInteractionTest.kt) covers retry, late pagination and draft retention. For device acceptance, use a disposable container. Remove a directory before refreshing, restore it and retry. Change a file independently while editing it and check the conflict, the draft after rotating and the contents on disk. Track results in [the acceptance checklist](TODO-ROUND4.md).
 
 ## Android import and export
 
-The picker retains its target description across activity recreation. Text drafts stay in memory during rotation and can be lost on process death. A new directory selection clears the previous listing. Imports stage the provider stream outside the mount locks and verify the mount layout again before committing. Exports copy a private snapshot before opening the provider. A cancelled or interrupted provider write can leave an incomplete destination. Check the destination before retrying.
+The picker retains its target description across activity recreation. Text drafts stay in memory during rotation and can be lost on process death. Imports stage the provider stream outside the mount locks and verify the mount layout again before committing. Exports copy a private snapshot before opening the provider. A cancelled or interrupted provider write can leave an incomplete destination. Check the destination before retrying.
 
 ## Private capability boundary
 

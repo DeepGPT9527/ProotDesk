@@ -1,6 +1,7 @@
 package dev.prootdesk
 
 import android.app.Application
+import android.content.ClipboardManager
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
@@ -10,6 +11,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import android.os.Looper
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performScrollTo
@@ -129,6 +132,18 @@ class UiShotsTest(private val dark: Boolean) {
 
     private fun dp(px: Float) = (px / compose.density.density).roundToInt()
 
+    /** A partial button at a scroll edge must be reachable at its full measured size. */
+    private fun revealButton(matcher: SemanticsMatcher) {
+        val button = compose.onNode(matcher and hasClickAction())
+        auto { button.performScrollTo() }
+        settle()
+        val node = button.assertIsEnabled().fetchSemanticsNode()
+        val visible = node.boundsInWindow
+        check(visible.width >= node.size.width - 1 && visible.height >= node.size.height - 1) {
+            "Button still clipped after scrolling: $matcher, ${node.size}, $visible"
+        }
+    }
+
     private fun describe(node: SemanticsNode, depth: Int, lines: MutableList<String>) {
         val c = node.config
         val text = c.getOrNull(SemanticsProperties.Text)?.joinToString(" | ") { it.text }
@@ -191,6 +206,65 @@ class UiShotsTest(private val dark: Boolean) {
         }
     }
 
+    @Test fun round14Recovery() {
+        val home = temp.newFolder()
+        val crash = IllegalStateException("discard private input")
+        crash.stackTrace = arrayOf(StackTraceElement("dev.prootdesk.ConfigurationEditorKt", "Editor", null, 240))
+        CrashRecovery(home).record(UiCrash.capture(crash))
+        val restarted = CrashRecovery(home)
+        var reviewed = false
+        show { CrashRecoveryPrompt(restarted, true, { reviewed = true }, {}) }
+        shot("recovery")
+        tapText(label(R.string.crash_review))
+        check(reviewed && CrashRecovery(home).pending.value == null)
+    }
+
+    @Test fun round14ResourceUsage() {
+        val running = ContainerRecord("sample", "alpine-demo", "image", "alpine:latest", Status.RUNNING)
+        val current = androidx.compose.runtime.mutableStateOf(running)
+        show { ContainerUsageDialog(world.engine, current.value) {} }
+        shot("usage-unavailable")
+        compose.onNode(hasText(label(R.string.usage_unavailable))).assertExists()
+        current.value = running.copy(state = Status.STOPPED)
+        shot("usage-stopped")
+        compose.onNode(hasText(label(R.string.usage_stopped))).assertExists()
+    }
+
+    @Test fun round14TransferStages() {
+        val job = kotlinx.coroutines.Job()
+        val task = ContainerTransferTask(job, "read")
+        task.report(ContainerTransferProgress("read", 16L shl 20))
+        show { ContainerTransferDialog(task) }
+        shot("reading")
+        task.setStage("unpack")
+        task.report(ContainerTransferProgress("unpack", 63L shl 20, 100L shl 20))
+        shot("unpacking")
+        compose.onNode(hasText(label(R.string.common_cancel))).assertIsEnabled()
+        task.setStage("publish")
+        shot("publishing")
+        compose.onNode(hasText(label(R.string.common_cancel))).assertIsNotEnabled()
+        job.complete()
+    }
+
+    @Test fun round14MultiplePulls() {
+        val first = ImageRecord("one", "alpine:latest", "sha256:a")
+        val second = ImageRecord("two", "debian:latest", "sha256:b")
+        val tasks = listOf(first, second).map {
+            PullTask(it.id, it.reference, PullState.DONE, "complete", "ready", imageDigest = it.digest)
+        }
+        val images = androidx.compose.runtime.mutableStateOf(listOf(first, second))
+        var chosen: String? = null
+        show { PullCompletionPrompt(tasks, images.value, {}, {}, { chosen = it.id }) }
+        settle()
+        tapText(second.reference)
+        images.value = listOf(first)
+        shot("pull-removed")
+        compose.onNode(hasText("创建容器")).assertIsNotEnabled()
+        tapText(first.reference)
+        tapText("创建容器")
+        check(chosen == first.id)
+    }
+
     @Test fun homeEmpty() { app(); shot("01-home-empty"); tab(R.string.nav_images); shot("02-images-empty") }
 
     @Test fun homeFleet() {
@@ -221,6 +295,9 @@ class UiShotsTest(private val dark: Boolean) {
     @Test fun logs() {
         world.seedFleet(); app()
         tab(R.string.nav_logs); shot("12-logs-engine")
+        revealButton(hasText("级别: 全部"))
+        tapText("级别: 全部")
+        tapText("全部级别")
         tapText("镜像下载"); shot("12-logs-pull")
         tapText("容器"); shot("13-logs-container")
     }
@@ -243,13 +320,27 @@ class UiShotsTest(private val dark: Boolean) {
     @Test fun licenses() {
         app()
         tapLabel(label(R.string.nav_settings))
+        revealButton(hasText(label(R.string.licenses_title)))
         openSetting(R.string.licenses_title); shot("30-licenses")
         openSetting(R.string.licenses_nano); shot("31-nanohttpd")
     }
 
     @Test fun mcp() {
         world.seedFleet(); app()
-        tapLabel(label(R.string.nav_settings)); openSetting(R.string.settings_mcp); shot("21-settings-mcp"); scrolled("21-settings-mcp", 3)
+        tapLabel(label(R.string.nav_settings)); openSetting(R.string.settings_mcp); shot("21-settings-mcp")
+        tapLabel(label(R.string.mcp_copy_address))
+        compose.runOnIdle {
+            val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+            check(clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "http://127.0.0.1:9108/mcp")
+        }
+        scrolled("21-settings-mcp", 3)
+        val list = compose.onAllNodes(hasScrollToNodeAction()).onFirst()
+        val origins = hasContentDescription(compose.activity.getString(R.string.help_for, label(R.string.mcp_origins_heading)))
+        auto { list.performScrollToNode(origins) }
+        revealButton(origins)
+        val logs = hasText(label(R.string.mcp_group_logs))
+        auto { list.performScrollToNode(logs) }
+        revealButton(logs)
         auto { compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(label(R.string.permission_batch))) }
         tapText(label(R.string.permission_batch))
         tapText(label(R.string.permission_read))
@@ -273,6 +364,11 @@ class UiShotsTest(private val dark: Boolean) {
     @Test fun terminal() {
         world.seedFleet(); world.seedTerminal(); app()
         cardAction("nginx-web", label(R.string.home_terminal)); settle(800); shot("28-terminal")
+        revealButton(hasText("Enter"))
+        revealButton(hasText("|"))
+        tapText("|")
+        check(compose.onNode(hasContentDescription(label(R.string.term_input_label))).fetchSemanticsNode()
+            .config[SemanticsProperties.EditableText].text == "|")
         tapLabel(label(R.string.term_new)); shot("29-terminal-new-session")
     }
 }

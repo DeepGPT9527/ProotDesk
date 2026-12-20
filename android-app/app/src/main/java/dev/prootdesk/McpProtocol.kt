@@ -52,7 +52,12 @@ class McpHttpGuard(private val store: McpAccessStore, private val localAddresses
             authority.fragment != null || authority.port != settings.port || hostname == null) return reject(403, "Host rejected")
         val loopback = hostname == "localhost" || hostname == "127.0.0.1"
         val numeric = hostname.matches(Regex("[0-9.]+")) || hostname.contains(':')
-        if (!loopback && !(settings.lan && numeric && hostname in localAddresses())) return reject(403, "Host rejected")
+        if (!loopback) {
+            if (!settings.lan || !numeric) return reject(403, "Host rejected")
+            val assigned = try { localAddresses() }
+            catch (_: Exception) { return reject(503, "Network unavailable. Retry after reconnecting.") }
+            if (hostname !in assigned) return reject(403, "Host rejected")
+        }
         val origin = h["origin"]
         if (origin != null && (origin == "null" || runCatching { McpAccessStore.normalizeOrigin(origin) }.getOrNull() !in settings.origins))
             return reject(403, "Origin rejected")
@@ -61,6 +66,14 @@ class McpHttpGuard(private val store: McpAccessStore, private val localAddresses
     private fun reject(status: Int, message: String, headers: Map<String, String> = emptyMap()) = McpHttpResult(status,
         JSONObject().put("error", message).toString(), headers)
 }
+
+internal const val RESTORE_NAME_HINT = "A container with this name already exists. Choose a different name."
+internal const val MAPPING_RECOVERY_HINT =
+    "A mapping source is missing, has the wrong type or uses a symbolic link. Restore the original file or directory, " +
+        "or stop the container and repair the mapping in More > Edit configuration."
+
+internal fun Throwable.hasMappingFailure(): Boolean =
+    generateSequence(this) { it.cause }.take(8).any { it is MappingSourceUnavailable }
 
 data class McpTool(
     val name: String, val description: String, val feature: McpFeature, val operation: McpOperation,
@@ -71,7 +84,7 @@ data class McpTool(
         .put("annotations", JSONObject().put("readOnlyHint", operation == McpOperation.READ)
             .put("destructiveHint", destructive)
             // Export preserves the image but allocates a fresh transfer and quota on every call.
-            .put("idempotentHint", operation == McpOperation.READ && feature != McpFeature.IMAGE_EXPORT)
+            .put("idempotentHint", operation == McpOperation.READ && feature != McpFeature.IMAGE_EXPORT && feature != McpFeature.CONTAINER_BACKUP)
             .put("openWorldHint", true))
 }
 
@@ -234,9 +247,9 @@ class McpDispatcher(
                     return rpcError(200, id, -32602, "Permission changed")
                 try {
                     // Audit only fixed registered tool names/status; never body, credentials or exception messages.
-                    audit("MCP ${tool.name} started")
+                    runCatching { audit("MCP ${tool.name} started") }
                     val output = tool.action(arguments as JSONObject)
-                    audit("MCP ${tool.name} completed")
+                    runCatching { audit("MCP ${tool.name} completed") }
                     JSONObject().put("content", JSONArray().put(JSONObject().put("type", "text").put("text", when (output) {
                         null, Unit -> JSONObject().put("ok", true).toString()
                         is JSONObject, is JSONArray -> output.toString()
@@ -244,10 +257,13 @@ class McpDispatcher(
                     }))).put("isError", false)
                 } catch (e: CancellationException) { throw e }
                 catch (failure: Exception) {
-                    audit("MCP ${tool.name} failed")
-                    val detail = if (tool.name == "terminal_open" && failure is ShellUnavailable) {
-                        failure.problem.description
-                    } else "Engine operation failed; inspect local UI logs. No success is asserted; committed writes cannot be undone by cancellation."
+                    runCatching { audit("MCP ${tool.name} failed") }
+                    val detail = when {
+                        tool.name == "terminal_open" && failure is ShellUnavailable -> failure.problem.description
+                        failure is RestoreNameConflict -> RESTORE_NAME_HINT
+                        failure.hasMappingFailure() -> MAPPING_RECOVERY_HINT
+                        else -> "Engine operation failed; inspect local UI logs. No success is asserted; committed writes cannot be undone by cancellation."
+                    }
                     JSONObject().put("isError", true).put("content", JSONArray().put(JSONObject().put("type", "text")
                         .put("text", detail)))
                 }

@@ -274,8 +274,12 @@ class EnginePullControlTest {
         val id = container(); engine.start(id)
         val executing = async(Dispatchers.IO) { engine.exec(id, listOf("hold-exec")) }
         withTimeout(5000) { while (execs.isEmpty()) delay(5) }; val exec = execs.single()
-        assertTrue(exec.stdout.reading.await(5, TimeUnit.SECONDS)); engine.removeContainer(id)
-        assertTrue(withTimeout(5000) { executing.await() }.contains("exec exit 143"))
+        assertTrue(exec.stdout.reading.await(5, TimeUnit.SECONDS))
+        exec.stdout.emit("pending output")
+        engine.removeContainer(id)
+        val result = withTimeout(5000) { executing.await() }
+        assertTrue(result.contains("pending output"))
+        assertTrue(result.contains("exec exit 143"))
         assertFalse(exec.isAlive); assertTrue(exec.stdout.closed); assertEquals(0, engine.execProcessCount())
         assertFalse(File(home, "containers/$id").exists()); assertEquals(0, engine.activityCount())
     }

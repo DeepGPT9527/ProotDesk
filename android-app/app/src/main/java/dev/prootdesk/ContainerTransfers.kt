@@ -4,28 +4,65 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import dev.prootdesk.ui.ButtonKind
 import dev.prootdesk.ui.ConfirmDialog
+import dev.prootdesk.ui.Ds
 import dev.prootdesk.ui.DsButton
 import dev.prootdesk.ui.DsDialog
 import dev.prootdesk.ui.DsField
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.job
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 internal class ContainerTransfers(val backup: (ContainerRecord) -> Unit, val restore: () -> Unit)
+
+internal class ContainerTransferTask(private val job: Job, initialStage: String) {
+    private val latest = MutableStateFlow(ContainerTransferProgress(initialStage, 0))
+    val progress = latest.asStateFlow()
+    private val cancellation = MutableStateFlow(false)
+    val cancelling = cancellation.asStateFlow()
+
+    @Synchronized
+    fun setStage(stage: String) {
+        latest.update { if (it.stage == stage) it else ContainerTransferProgress(stage, 0) }
+    }
+
+    // The button may still be visible for a frame after the IO thread enters publication.
+    @Synchronized
+    fun requestCancel(): Boolean {
+        if (!job.isActive || latest.value.stage == "publish") return false
+        cancellation.value = true
+        job.cancel()
+        return true
+    }
+
+    fun report(event: ContainerTransferProgress) {
+        // A delayed IO callback must not replace a newer stage or roll its counter back.
+        latest.update { current ->
+            if (current.stage == event.stage && event.bytes >= current.bytes) event else current
+        }
+    }
+}
+
+internal fun ContainerTransferProgress.stagePercent(): Int? {
+    val total = totalBytes?.takeIf { it > 0 && bytes in 0..it } ?: return null
+    return (bytes * 100.0 / total).toInt()
+}
 
 @Composable
 internal fun rememberContainerTransfers(
@@ -35,46 +72,41 @@ internal fun rememberContainerTransfers(
     onRestored: (String) -> Unit,
 ): ContainerTransfers {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val transfers = engine.documentTransfers
+    val transfer by transfers.state.collectAsStateWithLifecycle()
     var prompt by remember { mutableStateOf<ContainerRecord?>(null) }
     var destinationId by rememberSaveable { mutableStateOf<String?>(null) }
     var source by rememberSaveable { mutableStateOf<Uri?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
-    var transfer by remember { mutableStateOf<Job?>(null) }
-    var stage by remember { mutableStateOf("") }
-    var cancelling by remember { mutableStateOf(false) }
+    LaunchedEffect(transfer) {
+        val result = transfer as? DocumentTransfer.Finished ?: return@LaunchedEffect
+        if (!transfers.consume(result)) return@LaunchedEffect
+        val hint = result.failureHint
+        if (hint != null) {
+            onError(context.getString(hint))
+        } else {
+            result.containerId?.let(onRestored)
+            val notice = when {
+                result.cancelled -> if (result.restoring) R.string.restore_cancelled else R.string.backup_cancelled
+                result.restoring -> R.string.restore_done
+                else -> R.string.backup_done
+            }
+            Toast.makeText(context, notice, Toast.LENGTH_LONG).show()
+        }
+    }
 
     fun start(uri: Uri, backupId: String? = null) {
-        if (transfer != null) return
-        val restoring = backupId == null
         val newName = name.trim()
-        stage = if (restoring) "read" else "pack"
-        cancelling = false
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            transfer = coroutineContext.job
-            try {
-                if (backupId == null) {
-                    val id = engine.restoreContainer(uri, newName) { stage = it }
-                    onRestored(id)
-                } else {
-                    engine.backupContainer(backupId, uri) { stage = it }
-                }
-                val result = if (restoring) R.string.restore_done else R.string.backup_done
-                Toast.makeText(context, result, Toast.LENGTH_LONG).show()
-            } catch (e: CancellationException) {
-                if (cancelling) {
-                    val notice = if (restoring) R.string.restore_cancelled else R.string.backup_cancelled
-                    Toast.makeText(context, notice, Toast.LENGTH_LONG).show()
-                }
-                throw e
-            } catch (e: Exception) {
-                val hint = context.getString(if (restoring) R.string.restore_failed else R.string.backup_failed)
-                val detail = operationFailure(e, hint) { engine.clientEvent(it, true) }
-                onError(if (detail == hint) hint else "$hint\n${detail.take(200)}")
-            } finally {
-                transfer = null
+        val owner = engine
+        val started = transfers.start(backupId == null) { task ->
+            if (backupId == null) {
+                owner.restoreContainer(uri, newName, onProgress = task::report, progress = task::setStage)
+            } else {
+                owner.backupContainer(backupId, uri, onProgress = task::report, progress = task::setStage)
+                null
             }
         }
+        if (!started) onError(context.getString(R.string.transfer_busy))
     }
 
     val destination = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/gzip")) { uri ->
@@ -121,23 +153,8 @@ internal fun rememberContainerTransfers(
             },
         )
     }
-    transfer?.let { task ->
-        val message = when {
-            cancelling -> R.string.transfer_cancelling
-            stage == "read" -> R.string.restore_read
-            stage == "unpack" -> R.string.restore_unpack
-            stage == "publish" -> R.string.restore_publish
-            stage == "write" -> R.string.backup_write
-            else -> R.string.backup_pack
-        }
-        DsDialog(stringResource(message), onDismiss = {}, dismissible = false, progress = true, buttons = {
-            DsButton(stringResource(R.string.common_cancel), {
-                cancelling = true
-                task.cancel()
-            }, kind = ButtonKind.Ghost, enabled = !cancelling && stage != "publish")
-        }) {
-            Text(stringResource(R.string.transfer_wait))
-        }
+    (transfer as? DocumentTransfer.Running)?.let {
+        ContainerTransferDialog(it.task)
     }
 
     return ContainerTransfers(
@@ -153,4 +170,39 @@ internal fun rememberContainerTransfers(
             }
         },
     )
+}
+
+@Composable
+internal fun ContainerTransferDialog(task: ContainerTransferTask) {
+    val cancelling by task.cancelling.collectAsStateWithLifecycle()
+    val current = task.progress.collectAsStateWithLifecycle().value
+    val stage = current.stage
+    val showBytes = !cancelling && stage != "publish"
+    val percent = if (showBytes) current.stagePercent() else null
+    val message = when {
+        cancelling -> R.string.transfer_cancelling
+        stage == "read" -> R.string.restore_read
+        stage == "unpack" -> R.string.restore_unpack
+        stage == "publish" -> R.string.restore_publish
+        stage == "write" -> R.string.backup_write
+        else -> R.string.backup_pack
+    }
+    DsDialog(stringResource(message), onDismiss = {}, dismissible = false, progress = percent == null, buttons = {
+        DsButton(stringResource(R.string.common_cancel), {
+            task.requestCancel()
+        }, kind = ButtonKind.Ghost, enabled = !cancelling && stage != "publish")
+    }) {
+        if (showBytes) {
+            val bytes = displayBytes(current.bytes)
+            val summary = if (percent == null) {
+                stringResource(R.string.transfer_bytes_unknown, bytes)
+            } else {
+                LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth(),
+                    color = Ds.colors.accent, trackColor = Ds.colors.sunken)
+                stringResource(R.string.transfer_bytes_known, bytes, displayBytes(current.totalBytes), "$percent%")
+            }
+            Text(summary, style = Ds.mono)
+        }
+        Text(stringResource(R.string.transfer_wait))
+    }
 }

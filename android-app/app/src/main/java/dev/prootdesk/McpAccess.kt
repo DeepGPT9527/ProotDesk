@@ -16,6 +16,7 @@ enum class McpOperation { READ, WRITE }
 enum class McpFeature {
     IMAGES_LIST, IMAGE_DEFAULTS, IMAGE_REMOVE, IMAGE_REFRESH, IMAGE_IMPORT, IMAGE_EXPORT,
     CONTAINERS_LIST, CONTAINER_CREATE, CONTAINER_START, CONTAINER_STOP, CONTAINER_RESTART, CONTAINER_REMOVE,
+    CONTAINER_BACKUP, CONTAINER_RESTORE,
     CONTAINER_DEFAULTS, CONTAINER_CONFIG_READ, CONTAINER_CONFIG_WRITE, CONTAINER_OPEN_PORT,
     VOLUMES_LIST, VOLUME_REMOVE, MOUNTS_LIST, MAPPING_LIST, MAPPING_CREATE, MAPPING_IMPORT,
     PULLS_LIST, PULL_ENQUEUE, PULL_PAUSE, PULL_RESUME, PULL_REMOVE,
@@ -41,6 +42,8 @@ data class McpLocalSettings(
     }
 }
 
+internal class McpStalePreview : IllegalStateException("MCP settings changed. Review the permission preview again.")
+
 /** App-private MCP-only settings. Never reads Engine inventories or Android authentication/profile data. */
 class McpAccessStore(private val file: File? = null) {
     private var token: String? = null
@@ -49,7 +52,7 @@ class McpAccessStore(private val file: File? = null) {
     private val mutable = MutableStateFlow(McpLocalSettings())
     val settings: StateFlow<McpLocalSettings> get() = mutable
     init {
-        val saved = file?.takeIf { it.exists() }?.let { source ->
+        val saved = file?.takeUnless { java.nio.file.Files.notExists(it.toPath()) }?.let { source ->
             try {
                 check(source.isFile)
                 JSONObject(source.readText())
@@ -105,13 +108,13 @@ class McpAccessStore(private val file: File? = null) {
         } else { persist() }
     }
     private fun newToken(): String = generateToken()
-    @Synchronized private fun persist(s: McpLocalSettings = mutable.value) {
+    @Synchronized private fun persist(s: McpLocalSettings = mutable.value, credential: String? = token) {
         file?.let { target ->
             target.parentFile?.mkdirs()
             val json = JSONObject().put("port", s.port).put("lan", s.lan)
                 .put("origins", org.json.JSONArray(s.origins.toList()))
                 .put("permissions", JSONObject(s.permissions.mapKeys { it.key.name }.mapValues { it.value.name }))
-                .put("token", token ?: JSONObject.NULL).put("authMode", s.authMode.name)
+                .put("token", credential ?: JSONObject.NULL).put("authMode", s.authMode.name)
                 .put("revoked", s.authMode == McpAuthMode.REVOKED).put("enabled", s.enabled)
                 .put("autoStartOnOpen", s.autoStartOnOpen)
             val temp = File(target.parentFile, target.name + ".tmp")
@@ -142,23 +145,29 @@ class McpAccessStore(private val file: File? = null) {
         val digest = MessageDigest.getInstance("SHA-256")
         return MessageDigest.isEqual(digest.digest(expected.toByteArray(Charsets.US_ASCII)), digest.digest(supplied.toByteArray(Charsets.US_ASCII)))
     }
-    private fun update(listener: Boolean, notify: Boolean = true, change: () -> Unit) {
+    private fun update(listener: Boolean, notify: Boolean = true, replacementToken: String? = null,
+        change: (McpLocalSettings) -> McpLocalSettings) {
         synchronized(this) {
-            val previous = mutable.value; val previousToken = token; val previousEpoch = epoch
-            try { change(); if (notify) epoch++; persist() }
-            catch (e: Exception) { mutable.value = previous; token = previousToken; epoch = previousEpoch; throw e }
+            val next = change(mutable.value)
+            val credential = if (next.authMode == McpAuthMode.TOKEN) replacementToken ?: token else null
+            // Compose observes settings directly, outside this lock. Never expose a
+            // temporary grant or discard drafts if the file cannot be committed.
+            persist(next, credential)
+            token = credential
+            if (notify) epoch++
+            mutable.value = next
         }
         // Do not invoke host callbacks while holding the credential lock (start/stop uses a separate lock).
         if (notify) changes.forEach { it(listener) }
     }
     fun setPermission(feature: McpFeature, permission: McpPermission) = update(false) {
-        mutable.value = mutable.value.copy(permissions = mutable.value.permissions + (feature to permission))
+        it.copy(permissions = it.permissions + (feature to permission))
     }
     /** Commit a local preview once, without exposing uncommitted grants through settings. */
     internal fun applyPermissions(expected: McpLocalSettings, changes: Map<McpFeature, McpPermission>): Boolean {
         synchronized(this) {
             val current = mutable.value
-            check(current == expected) { "MCP settings changed. Review the permission preview again." }
+            if (current != expected) throw McpStalePreview()
             val delta = changes.filter { (feature, permission) ->
                 (current.permissions[feature] ?: McpPermission.OFF) != permission
             }
@@ -174,32 +183,31 @@ class McpAccessStore(private val file: File? = null) {
 
     fun configureListener(port: Int, lan: Boolean) = update(true) {
         require(port in 1024..65535) { "Port must be 1024–65535" }
-        mutable.value = mutable.value.copy(port = port, lan = lan, enabled = false)
+        it.copy(port = port, lan = lan, enabled = false)
     }
     fun setBrowserOrigins(origins: Set<String>) = update(false) {
-        require(origins.size <= 16); mutable.value = mutable.value.copy(origins = origins.map(::normalizeOrigin).toSet())
+        require(origins.size <= 16); it.copy(origins = origins.map(::normalizeOrigin).toSet())
     }
     /** Local UI only. Empty explicitly selects passwordless access; a replacement invalidates prior admission. */
-    fun setToken(value: String) = update(false) {
+    fun setToken(value: String) = update(false, replacementToken = value) {
         require(isValidToken(value)) { "Token must contain only ASCII bearer-token characters, or be empty" }
-        token = value.takeIf { it.isNotEmpty() }
-        mutable.value = mutable.value.copy(authMode = if (token == null) McpAuthMode.NONE else McpAuthMode.TOKEN)
+        it.copy(authMode = if (value.isEmpty()) McpAuthMode.NONE else McpAuthMode.TOKEN)
     }
     fun rotateToken() = setToken(newToken())
-    fun revokeToken() = update(true) { token = null; mutable.value = mutable.value.copy(enabled = false, autoStartOnOpen = false, authMode = McpAuthMode.REVOKED) }
+    fun revokeToken() = update(true) { it.copy(enabled = false, autoStartOnOpen = false, authMode = McpAuthMode.REVOKED) }
     /** Explicit local preference: attempt a start on foreground app open, independently of listener state. */
     fun setAutoStartOnOpen(autoStart: Boolean) = update(false, notify = false) {
-        require(!autoStart || mutable.value.authMode != McpAuthMode.REVOKED) { "Revoked access cannot auto-start the listener" }
-        mutable.value = mutable.value.copy(autoStartOnOpen = autoStart)
+        require(!autoStart || it.authMode != McpAuthMode.REVOKED) { "Revoked access cannot auto-start the listener" }
+        it.copy(autoStartOnOpen = autoStart)
     }
     /** Persist both manual stop choices in one commit, independently of subsequent listener cleanup. */
     internal fun saveManualStop() = update(false, notify = false) {
-        mutable.value = mutable.value.copy(enabled = false, autoStartOnOpen = false)
+        it.copy(enabled = false, autoStartOnOpen = false)
     }
     /** Last service choice retained for compatibility; never controls automatic start. */
     fun setServiceEnabled(enabled: Boolean) = update(false, notify = false) {
-        require(!enabled || mutable.value.authMode != McpAuthMode.REVOKED) { "Revoked access cannot enable the listener" }
-        mutable.value = mutable.value.copy(enabled = enabled)
+        require(!enabled || it.authMode != McpAuthMode.REVOKED) { "Revoked access cannot enable the listener" }
+        it.copy(enabled = enabled)
     }
     companion object {
         fun generateToken(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(SecureRandom()::nextBytes))

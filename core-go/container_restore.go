@@ -64,19 +64,24 @@ func (b *backupBudget) admit(h *tar.Header) error {
 	return nil
 }
 
-func containerRestore(archive, target string) error {
+func containerRestore(archive, target string, output io.Writer) error {
 	abs, err := filepath.Abs(archive)
 	if err != nil {
 		return err
 	}
-	f, _, err := fsRegularHost(abs, fsMaxExport)
+	f, st, err := fsRegularHost(abs, fsMaxExport)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	return atomicStagedPath(target, func(stage string) (string, error) {
-		return stage, unpackContainer(f, stage)
+	progress := newBackupProgress(output, "unpack", st.Size)
+	err = atomicStagedPath(target, func(stage string) (string, error) {
+		return stage, unpackContainer(io.TeeReader(f, progress), stage)
 	}, renameNewPath)
+	if err == nil {
+		progress.emit()
+	}
+	return err
 }
 
 type backupDirectory struct {

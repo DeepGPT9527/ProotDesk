@@ -24,6 +24,7 @@ class BrowserFileFailureTest {
     }
 
     @Test fun explainsProviderAndUpgradeErrors() {
+        assertEquals(R.string.mapping_unavailable, fileErrorHint(MappingSourceUnavailable("private-path")))
         assertEquals(R.string.files_denied, fileErrorHint(FileNotFoundException("Permission denied")))
         assertEquals(R.string.files_missing, fileErrorHint(FileNotFoundException()))
         assertEquals(R.string.files_busy, fileErrorHint(IllegalArgumentException("来源正在升级复制，请等待完成")))

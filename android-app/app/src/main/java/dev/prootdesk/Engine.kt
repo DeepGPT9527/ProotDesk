@@ -17,7 +17,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 enum class Status { STOPPED, STARTING, RUNNING, STOPPING, ERROR }
-data class ImageRecord(val id: String, val reference: String, val digest: String, val defaults: ImageDefaults = ImageDefaults(), val addedAt: Long? = null, val downloadBytes: Long? = null)
+data class ImageRecord(val id: String, val reference: String, val digest: String, val defaults: ImageDefaults = ImageDefaults(), val addedAt: Long? = null,
+    val downloadBytes: Long? = null, val canConfirmArchive: Boolean = false)
 data class ContainerRecord(
     val id: String, val name: String, val imageId: String, val image: String,
     val state: Status = Status.STOPPED, val exitCode: Int? = null, val error: String? = null,
@@ -61,8 +62,7 @@ class Engine internal constructor(
     private val pendingImages = ConcurrentHashMap.newKeySet<String>().apply {
         pendingImportRoot.listFiles().orEmpty().filter { it.extension == "json" && it.nameWithoutExtension.matches(Regex("[A-Za-z0-9-]{1,64}")) }.forEach { add(it.nameWithoutExtension) }
     }
-    private val pendingTransfers = ConcurrentHashMap.newKeySet<Job>()
-    private val transferJobs = ConcurrentHashMap<Job, Pair<InputStream, OutputStream>>()
+    private val transferIo = TransferIo(scope) { service() }
     internal var uriInput: (Uri) -> InputStream? = { context.contentResolver.openInputStream(it) }
     internal var uriOutput: (Uri) -> OutputStream? = { context.contentResolver.openOutputStream(it, "w") }
     val volumes = MutableStateFlow<List<VolumeRecord>>(emptyList())
@@ -73,6 +73,8 @@ class Engine internal constructor(
         return result
     }
     private val journal = JournalStore(home)
+    internal val crashRecovery = CrashRecovery(home)
+    internal val documentTransfers = DocumentTransfers(scope, { service() }) { clientEvent(it, true) }
     private val downloadSettings = DownloadSettings(home)
     private val pullTaskStore = PullTaskStore(home)
     private val createTaskStore = CreateTaskStore(home)
@@ -127,8 +129,7 @@ class Engine internal constructor(
     private val coreNamespaceTargets = ConcurrentHashMap<Process, List<String>>()
     private val ioClosers = ConcurrentHashMap<Process, Deferred<Unit>>()
     private val terminationLocks = ConcurrentHashMap<Process, Mutex>()
-    private val runtimeControls = ConcurrentHashMap<Process, File>()
-    private val stopRequests = ConcurrentHashMap<Process, Deferred<Unit>>()
+    private val runtimeControls = RuntimeControls(home, scope)
     private val inventory = Mutex()
     private var activeTasks = 0
     private val upgradeRoot = File(home, "upgrade-tasks").apply { mkdirs() }
@@ -139,6 +140,8 @@ class Engine internal constructor(
     val images = MutableStateFlow<List<ImageRecord>>(emptyList())
     val containers = MutableStateFlow<List<ContainerRecord>>(emptyList())
     val taskLog = MutableStateFlow("")
+    private val activeRestores = ConcurrentHashMap.newKeySet<String>()
+    internal val restoreReviews = MutableStateFlow<List<RestoreReview>>(emptyList())
     val pendingReviews = MutableStateFlow<List<CreateTask>>(emptyList())
     val createRecoveryIssues = MutableStateFlow<List<String>>(emptyList())
     init {
@@ -146,6 +149,31 @@ class Engine internal constructor(
         recoverImports()
         refresh()
         reconcileCreates()
+        recheckRestores()
+    }
+
+    private fun recheckRestores() {
+        restoreReviews.value = pendingRestores(home, volumeStore, activeRestores)
+    }
+
+    internal suspend fun cleanupRestore(row: RestoreReview) = withContext(Dispatchers.IO) {
+        volumeMutex.withLock { runtimeMountMutex.withLock { inventory.withLock {
+            check(row in restoreReviews.value && row.id !in activeRestores && row.state != RestoreReview.State.BLOCKED)
+            val tx = RestoreTransaction(home, row.id)
+            try {
+                requireCoreTargetIdle(tx.work)
+                check(transferIo.idle)
+                val sources = row.removable.map { key ->
+                    if (key.startsWith("workspace:")) VolumeMount("", "/data", MountSource.WORKSPACE, key.substringAfter(':'))
+                    else VolumeMount(key, "/data")
+                }
+                requireSourcesUnreserved(sources)
+                withContext(NonCancellable) { tx.cleanup(volumeStore, row) }
+            } finally {
+                refresh()
+                recheckRestores()
+            }
+        } } }
     }
 
     // Only a published, readable container can resolve an interrupted create as successful.
@@ -218,7 +246,7 @@ class Engine internal constructor(
 
     suspend fun recheckCreates() = withContext(Dispatchers.IO) {
         volumeMutex.withLock {
-            inventory.withLock { refresh(); reconcileCreates() }
+            inventory.withLock { refresh(); reconcileCreates(); recheckRestores() }
         }
     }
 
@@ -240,12 +268,12 @@ class Engine internal constructor(
     private fun strings(j: JSONArray?): List<String> = if (j == null) emptyList() else (0 until j.length()).map { j.getString(it) }
     private fun save(file: File, j: JSONObject) {
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(j.toString(2))
+        writeSyncedJson(tmp, j)
         check(tmp.renameTo(file)) { "Metadata commit failed" }
     }
     private fun recoverySave(file: File, j: JSONObject) {
         val temp = File.createTempFile(".metadata-recovery-", ".json", file.parentFile)
-        try { temp.writeText(j.toString(2)); check(temp.renameTo(file)) { "恢复元数据写入失败" } }
+        try { writeSyncedJson(temp, j); check(temp.renameTo(file)) { "恢复元数据写入失败" } }
         finally { temp.delete() }
     }
     private fun defaultsFor(c: JSONObject, imageId: String): ImageDefaults {
@@ -260,8 +288,13 @@ class Engine internal constructor(
             rootfsBytes = base.rootfsBytes ?: stored.rootfsBytes)
     }
     private fun refresh() {
+        val pulled = pullTasks.value.mapTo(hashSetOf()) { it.id }
         images.value = imageRoot.listFiles().orEmpty().filter { !it.name.startsWith(".") && it.name !in pendingImages && it.isDirectory }.mapNotNull { d ->
-            runCatching { val c = config(d); val local = ImageLocalMetadata.read(d); ImageRecord(d.name, c.getString("image"), c.optString("digest"), ImageDefaults.from(c), local.addedAt, local.downloadBytes) }.getOrNull()
+            runCatching {
+                val c = config(d); val local = ImageLocalMetadata.read(d)
+                ImageRecord(d.name, c.getString("image"), c.optString("digest"), ImageDefaults.from(c), local.addedAt,
+                    local.downloadBytes, local.canConfirmArchive(c, d.name in pulled))
+            }.getOrNull()
         }
         val old = containers.value.associateBy { it.id }
         containers.value = containerRoot.listFiles().orEmpty().filter { !it.name.startsWith(".") && it.isDirectory }.mapNotNull { d ->
@@ -330,7 +363,7 @@ class Engine internal constructor(
             if (strict) throw e
         }
     }
-    fun activityCount(): Int = processes.size + sessions.values.sumOf { it.size } + createJobs.size + synchronized(this) { activeTasks } + unreapedCores.size + pendingTransfers.size
+    fun activityCount(): Int = processes.size + sessions.values.sumOf { it.size } + createJobs.size + synchronized(this) { activeTasks } + unreapedCores.size + transferIo.pendingCount
     internal fun execProcessCount(): Int = sessions.values.sumOf { it.size }
     private suspend fun awaitProcessExit(p: Process): Int {
         while (p.isAlive) delay(20)
@@ -361,6 +394,8 @@ class Engine internal constructor(
             task("${args.firstOrNull()} 开始", channel, File(args.last()).name)
             var lastPullOutput: String? = null
             var pullFailure: String? = null
+            val containerArchive = args.first() == "container-backup" || args.first() == "container-restore"
+            var archiveFailure: BrowserFileFailure? = null
             val reading = scope.async(start = CoroutineStart.LAZY) {
                 runInterruptible {
                     process.inputStream.bufferedReader().use { reader -> reader.forEachLine { line ->
@@ -378,6 +413,13 @@ class Engine internal constructor(
                                 }
                             }
                             if (ev != null) onEvent(ev)
+                            if (containerArchive) {
+                                // Archive entries and provider errors can contain private filenames.
+                                if (ev?.optString("stage") == "error") {
+                                    archiveFailure = browserFileFailure(ev.optString("message"))
+                                }
+                                return@forEachLine
+                            }
                             val text = if (args.firstOrNull()?.startsWith("fs-") == true && ev != null) "fs: ${ev.optString("type", "event")}" else if (ev != null && ev.has("message")) "${ev.optString("stage")}: ${ev.optString("message")}" else line
                             if (ev == null || !ev.has("layers") || ev.optString("stage") in listOf("resolve", "mirror", "mirror-error", "retry", "error", "extract", "complete")) task(text, channel, File(args.last()).name)
                         }
@@ -386,7 +428,12 @@ class Engine internal constructor(
             }
             coreReaders[process] = reading; run?.reader = reading; reading.start()
             reading.await()
-            check(awaitProcessExit(process) == 0) {
+            val exit = awaitProcessExit(process)
+            if (exit != 0 && containerArchive) {
+                task("${args.first()} failed (exit $exit)")
+                throw archiveFailure ?: BrowserFileFailure(R.string.files_unknown)
+            }
+            check(exit == 0) {
                 if (args.firstOrNull() == "pull") {
                     val detail = pullFailure ?: lastPullOutput
                     if (detail.isNullOrBlank()) "Image operation failed. See task log." else "Image operation failed: $detail"
@@ -606,9 +653,8 @@ class Engine internal constructor(
             it.name.startsWith(".staging-clone-$id-")
     } ?: true
 
-    // Called under inventory. The same-parent rename is the sole publication point.
-    private fun publishStage(id: String, metadata: JSONObject) {
-        val stage = createStage(id)
+    // Called under inventory. A same-filesystem rename is the sole publication point.
+    private fun publishStage(id: String, metadata: JSONObject, stage: File = createStage(id)) {
         requireCoreTargetIdle(stage)
         config(stage).getString("image")
         require(Files.isDirectory(File(stage, "rootfs").toPath(), LinkOption.NOFOLLOW_LINKS))
@@ -1212,28 +1258,21 @@ class Engine internal constructor(
     }
     private fun launchRuntime(id: String, args: List<String>, env: Map<String, String>): Process {
         if (!useRuntimeSupervisor) return launch(builder(args, env))
-        val controls = File(home, "runtime/$id").apply { mkdirs() }
-        // A new path per generation is only a stop channel. It is never used as
-        // PID/ownership evidence, and a stale request cannot stop a new run.
-        val control = File(controls, "process-${UUID.randomUUID()}.control")
-        Files.newOutputStream(control.toPath(), java.nio.file.StandardOpenOption.CREATE_NEW).use { }
-        try {
-            val process = launch(builder(listOf(File(native, "libcore.so").path, "process-run", control.path, "--") + args, env))
-            runtimeControls[process] = control
-            return process
-        } catch (e: Exception) { control.delete(); throw e }
-    }
-    private fun requestRuntimeStop(p: Process): Deferred<Unit>? {
-        val control = runtimeControls[p] ?: return null
-        return stopRequests.computeIfAbsent(p) {
-            // Detached from callers so a stuck filesystem write cannot retain an
-            // operation/shared lock; retries reuse the same in-flight request.
-            scope.async(Dispatchers.IO) { runInterruptible { control.writeText("stop\n") } }
+        return runtimeControls.launch(id) { control ->
+            launch(builder(listOf(File(native, "libcore.so").path, "process-run", control.path, "--") + args, env))
         }
     }
+
+    internal fun usageSupervisors(id: String): Map<Process, Int> {
+        val main = processes[id]?.takeIf { it.isAlive } ?: return emptyMap()
+        return runtimeControls.supervisors(listOf(main) + sessions[id].orEmpty())
+    }
+
+    private fun requestRuntimeStop(p: Process) = runtimeControls.stop(p)
     private fun releaseRuntime(p: Process) {
-        ioClosers.remove(p); terminationLocks.remove(p); stopRequests.remove(p)
-        runtimeControls.remove(p)?.delete()
+        ioClosers.remove(p)
+        terminationLocks.remove(p)
+        runtimeControls.release(p)
     }
     private fun remaining(deadline: Long): Long = ((deadline - System.nanoTime()) / 1_000_000L).coerceAtLeast(1)
     private suspend fun closeProcessIo(p: Process) {
@@ -1250,11 +1289,15 @@ class Engine internal constructor(
         }
         check(withTimeoutOrNull(400) { closing.join(); true } == true) { "关闭进程IO未完成" }
     }
-    private suspend fun drainReader(p: Process, reader: Job?) {
+    private suspend fun drainReader(p: Process, reader: Job?, eofWaitMs: Long = 150) {
         if (reader == null) return
-        if (withTimeoutOrNull(150) { reader.join(); true } != true) {
-            closeProcessIo(p); reader.cancel()
-            check(withTimeoutOrNull(600) { reader.join(); true } == true) { "进程已结束，但读取IO尚未收尾" }
+        if (withTimeoutOrNull(eofWaitMs) { reader.join(); true } != true) {
+            closeProcessIo(p)
+            // Closing a held descriptor can itself deliver EOF. Preserve the pending
+            // exec result before resorting to cancellation of a stuck reader.
+            if (withTimeoutOrNull(150) { reader.join(); true } == true) return
+            reader.cancel()
+            check(withTimeoutOrNull(450) { reader.join(); true } == true) { "进程已结束，但读取IO尚未收尾" }
         }
     }
     private suspend fun drainCore(p: Process) { drainReader(p, coreReaders[p]) }
@@ -1271,7 +1314,7 @@ class Engine internal constructor(
                         val terminal = terminalRuns.values.firstOrNull { it.process === p }
                         if (terminal != null) finishTerminal(terminal, requested = true, deadline = deadline)
                         else {
-                            terminate(p, deadline); closeProcessIo(p); drainReader(p, execReaders[p])
+                            terminate(p, deadline); drainReader(p, execReaders[p]); closeProcessIo(p)
                             sessions[id]?.remove(p); execReaders.remove(p); releaseRuntime(p)
                         }
                     }
@@ -1326,7 +1369,15 @@ class Engine internal constructor(
             state(id, Status.RUNNING)
             currentCoroutineContext().ensureActive()
             readers[p] = scope.launch {
-                try { runInterruptible { val b = ByteArray(4096); p.inputStream.use { s -> while (true) { val n = s.read(b); if (n < 0) break; appendLog(id, b, n) } } } }
+                try {
+                    runInterruptible {
+                        p.inputStream.use { stream ->
+                            drainRuntimeOutput(stream, { bytes, count -> appendLog(id, bytes, count) }) {
+                                task("[log $id] Container log unavailable, output will be discarded")
+                            }
+                        }
+                    }
+                }
                 catch (e: Exception) { task("[log reader $id] ${e.message}") }
             }
             exitJobs[p] = scope.launch {
@@ -1534,67 +1585,9 @@ class Engine internal constructor(
         try { service(strict = true); return action() }
         finally { synchronized(this) { activeTasks-- }; service() }
     }
-    private suspend fun copyStreams(input: InputStream, output: OutputStream, maxBytes: Long) {
-        val copying = scope.async(start = CoroutineStart.LAZY) {
-            val job = currentCoroutineContext()[Job]!!
-            runInterruptible {
-                val bytes = ByteArray(65536); var total = 0L
-                while (true) {
-                    if (!job.isActive) throw CancellationException("传输已停止")
-                    val count = input.read(bytes); if (count < 0) break
-                    total += count; require(total <= maxBytes) { "传输文件超出大小上限" }; output.write(bytes, 0, count)
-                }
-                output.flush()
-            }
-        }
-        transferJobs[copying] = input to output
-        copying.invokeOnCompletion { transferJobs.remove(copying) }
-        copying.start()
-        try { copying.await() }
-        finally {
-            withContext(NonCancellable) {
-                copying.cancel()
-                val closing = scope.async(Dispatchers.IO) {
-                    var error: Exception? = null
-                    try { input.close() } catch (e: Exception) { error = e }
-                    try { output.close() } catch (e: Exception) { if (error == null) error = e else error.addSuppressed(e) }
-                    error?.let { throw it }
-                }
-                var pending = false
-                for (job in listOf(copying, closing)) {
-                    if (withTimeoutOrNull(1000) { job.join(); true } != true) {
-                        pending = true; pendingTransfers.add(job); job.invokeOnCompletion { pendingTransfers.remove(job); service() }
-                    }
-                }
-                check(!pending) { "文件传输IO未确认关闭；不报告已完成" }
-                closing.await()
-            }
-        }
-    }
-    private suspend fun closeOwnedTransfer(stream: AutoCloseable) = withContext(NonCancellable) {
-        val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val closing = worker.async { runInterruptible { stream.close() } }
-        pendingTransfers.add(closing)
-        closing.invokeOnCompletion { pendingTransfers.remove(closing); worker.cancel(); service() }
-        check(withTimeoutOrNull(1000) { closing.await(); true } == true) { "外部传输流关闭尚未确认" }
-    }
-    private suspend fun <T> ownedTransfer(stream: AutoCloseable, action: suspend (() -> Unit) -> T): T {
-        var claimed = false; var failure: Throwable? = null
-        try { return action { claimed = true } }
-        catch (e: Throwable) { failure = e; throw e }
-        finally {
-            if (!claimed) try { closeOwnedTransfer(stream) }
-            catch (e: Throwable) { if (failure == null) throw e else failure.addSuppressed(e) }
-        }
-    }
-    private suspend fun streamToTemp(input: InputStream, temp: File, maxBytes: Long) {
-        val output = try { Files.newOutputStream(temp.toPath(), java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE) }
-        catch (e: Exception) { runCatching { closeOwnedTransfer(input) }.onFailure { e.addSuppressed(it) }; throw e }
-        copyStreams(input, output, maxBytes)
-    }
     private suspend fun uriToTemp(uri: Uri, temp: File, maxBytes: Long) {
         val input = uriInput(uri) ?: error("无法读取所选文件")
-        streamToTemp(input, temp, maxBytes)
+        transferIo.streamToTemp(input, temp, maxBytes)
     }
     private suspend fun importMappingFrom(path: String, receive: suspend (File) -> Unit): String = withContext(Dispatchers.IO) {
         check(scope.isActive) { "引擎已经关闭" }
@@ -1610,12 +1603,12 @@ class Engine internal constructor(
         }
     }
     suspend fun importMappingFile(uri: Uri, path: String): String = importMappingFrom(path) { uriToTemp(uri, it, 8L shl 30) }
-    suspend fun importMappingFileStream(input: InputStream, path: String): String = ownedTransfer(input) { claim ->
-        importMappingFrom(path) { claim(); streamToTemp(input, it, 8L shl 30) }
+    suspend fun importMappingFileStream(input: InputStream, path: String): String = transferIo.ownedTransfer(input) { claim ->
+        importMappingFrom(path) { claim(); transferIo.streamToTemp(input, it, 8L shl 30) }
     }
     suspend fun importImage(uri: Uri, reference: String? = null): String = importImageFrom(reference) { uriToTemp(uri, it, 10L shl 30) }
-    suspend fun importImageStream(input: InputStream, reference: String? = null): String = ownedTransfer(input) { claim ->
-        importImageFrom(reference) { claim(); streamToTemp(input, it, 10L shl 30) }
+    suspend fun importImageStream(input: InputStream, reference: String? = null): String = transferIo.ownedTransfer(input) { claim ->
+        importImageFrom(reference) { claim(); transferIo.streamToTemp(input, it, 10L shl 30) }
     }
     private suspend fun importImageFrom(reference: String?, receive: suspend (File) -> Unit): String = withContext(Dispatchers.IO) {
         check(scope.isActive) { "引擎已经关闭" }
@@ -1650,59 +1643,116 @@ class Engine internal constructor(
             } finally { temp.delete() }
         }
     }
-    suspend fun backupContainer(id: String, uri: Uri, progress: (String) -> Unit = {}) = withContext(Dispatchers.IO) {
+    internal suspend fun backupContainer(id: String, uri: Uri,
+        onProgress: (ContainerTransferProgress) -> Unit = {}, progress: (String) -> Unit = {},
+    ) = backupContainerTo(id, 10L shl 30, onProgress, progress) { archive, report ->
+        val output = uriOutput(uri) ?: error("无法写入所选位置")
+        try {
+            val input = try { archive.inputStream() } catch (e: Exception) {
+                transferIo.closeOwnedTransfer(output)
+                throw e
+            }
+            transferIo.copyStreams(input, output, 10L shl 30, report)
+        } catch (e: Exception) {
+            // Only the picker creates a new document specifically for this backup.
+            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
+            throw e
+        }
+    }
+
+    internal suspend fun backupContainerStream(id: String, output: OutputStream,
+        onProgress: (ContainerTransferProgress) -> Unit,
+    ) = transferIo.ownedTransfer(output) { claim ->
+        backupContainerTo(id, MCP_TRANSFER_MAX, onProgress, {}) { archive, report ->
+            val input = archive.inputStream()
+            claim()
+            transferIo.copyStreams(input, output, MCP_TRANSFER_MAX, report)
+        }
+    }
+
+    private suspend fun backupContainerTo(id: String, maxBytes: Long, onProgress: (ContainerTransferProgress) -> Unit,
+        progress: (String) -> Unit, deliver: suspend (File, (Long) -> Unit) -> Unit,
+    ) = withContext(Dispatchers.IO) {
         transferActivity {
             val archive = transferTemp()
             try {
                 progress("pack")
+                onProgress(ContainerTransferProgress("pack", 0))
                 withFileNamespace(id, true) { ns, manifest ->
-                    check(!isContainerActive(id)) { "请先停止容器" }
+                    if (isContainerActive(id)) throw BackupConflict("请先停止容器")
                     config(dir(id))
                     val paths = ns.mounts.map { it.source.canonicalFile }
-                    for (other in containers.value.filter { isContainerActive(it.id) }) {
-                        val sources = fileNamespace(other.id).mounts
-                        check(sources.none { m -> paths.any { it.startsWith(m.source) || m.source.startsWith(it) } }) {
-                            "请停止使用相同数据的容器"
+                    volumeStore.requireBackupIsolation(paths, (processes.keys + sessions.keys).filter(::isContainerActive), ::configuredMounts)
+                    core(listOf("container-backup", manifest.path, archive.path),
+                        namespaceTargets = listOf(dir(id).absolutePath, archive.path) + paths.map { it.path }) { event ->
+                        event.archiveProgress("pack")?.let {
+                            if (it.bytes > maxBytes) throw ArchiveSizeExceeded()
+                            onProgress(it)
                         }
                     }
-                    core(listOf("container-backup", manifest.path, archive.path),
-                        namespaceTargets = listOf(dir(id).absolutePath, archive.path) + paths.map { it.path })
                 }
-                check(archive.length() in 1L..(10L shl 30))
+                val length = archive.length()
+                if (length > maxBytes) throw ArchiveSizeExceeded()
+                check(length > 0L)
                 progress("write")
                 currentCoroutineContext().ensureActive()
-                val output = uriOutput(uri) ?: error("无法写入所选位置")
-                try {
-                    val input = try { archive.inputStream() } catch (e: Exception) {
-                        closeOwnedTransfer(output)
-                        throw e
-                    }
-                    copyStreams(input, output, 10L shl 30)
-                } catch (e: Exception) {
-                    // The picker creates a new document specifically for this backup.
-                    runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
-                    throw e
-                }
+                deliver(archive) { bytes -> onProgress(ContainerTransferProgress("write", bytes, length)) }
             } finally { cleanupFileTemps(archive) }
         }
     }
 
-    suspend fun restoreContainer(uri: Uri, name: String, progress: (String) -> Unit = {}): String = withContext(Dispatchers.IO) {
+    internal suspend fun restoreContainer(uri: Uri, name: String,
+        onProgress: (ContainerTransferProgress) -> Unit = {}, progress: (String) -> Unit = {},
+    ): String = restoreContainerFrom(name, onProgress, progress, {}) { archive ->
+        val size = runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use {
+                if (it.moveToFirst() && !it.isNull(0)) it.getLong(0).takeIf { n -> n > 0 } else null
+            }
+        }.getOrNull()
+        if (size != null && size > (10L shl 30)) throw ArchiveSizeExceeded()
+        val input = uriInput(uri) ?: error("无法读取所选文件")
+        transferIo.streamToTemp(input, archive, 10L shl 30) { onProgress(ContainerTransferProgress("read", it, size)) }
+        if (size != null) check(archive.length() == size) { "备份文件大小已变化" }
+    }
+
+    internal suspend fun restoreContainerStream(input: InputStream, size: Long, name: String,
+        onProgress: (ContainerTransferProgress) -> Unit, onPublished: (String) -> Unit,
+    ): String = transferIo.ownedTransfer(input) { claim ->
+        restoreContainerFrom(name, onProgress, {}, onPublished) { archive ->
+            claim()
+            transferIo.streamToTemp(input, archive, MCP_TRANSFER_MAX) { onProgress(ContainerTransferProgress("read", it, size)) }
+            check(archive.length() == size)
+        }
+    }
+
+    internal fun requireRestoreNameAvailable(label: String) {
+        if (containers.value.any { it.name == label }) throw RestoreNameConflict()
+    }
+
+    private suspend fun restoreContainerFrom(name: String, onProgress: (ContainerTransferProgress) -> Unit,
+        progress: (String) -> Unit, onPublished: (String) -> Unit, receive: suspend (File) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
         val label = name.trim()
         require(label.isNotBlank() && label.none { it.isISOControl() }) { "容器名称无效" }
-        fun checkName() = require(containers.value.none { it.name == label }) { "容器名称已存在" }
-        checkName()
+        requireRestoreNameAvailable(label)
         transferActivity {
             val newId = id()
-            val work = transferTemp()
-            Files.createDirectory(work.toPath())
+            val tx = RestoreTransaction(home, newId)
+            val work = tx.work
+            var removeWork = false
             val archive = File(work, "backup")
             val unpacked = File(work, "payload")
+            activeRestores.add(newId)
             try {
+                tx.begin()
+                removeWork = true
                 progress("read")
-                uriToTemp(uri, archive, 10L shl 30)
+                receive(archive)
                 progress("unpack")
-                core(listOf("container-restore", archive.path, unpacked.path), namespaceTargets = listOf(work.path))
+                onProgress(ContainerTransferProgress("unpack", 0, archive.length()))
+                core(listOf("container-restore", archive.path, unpacked.path), namespaceTargets = listOf(work.path)) { event ->
+                    event.archiveProgress("unpack")?.let(onProgress)
+                }
                 requireCoreTargetIdle(work)
                 val original = JSONObject(File(unpacked, "meta.json").readText())
                 val mounts = volumeStore.readMounts(original, newId)
@@ -1712,7 +1762,7 @@ class Engine internal constructor(
                 }?.id ?: id()
                 val settings = restoredSettings(original, cfg, label, imageId)
                 volumeMutex.withLock { runtimeMountMutex.withLock { inventory.withLock {
-                    checkName()
+                    requireRestoreNameAvailable(label)
                     requireStageAvailable(newId)
                     check(scope.isActive)
                     if (mounts.any { it.sourceKind == MountSource.WORKSPACE }) {
@@ -1721,42 +1771,55 @@ class Engine internal constructor(
                         }) { "请先停止映射整个工作区的容器" }
                     }
                     progress("publish")
+                    onProgress(ContainerTransferProgress("publish", 0))
                     currentCoroutineContext().ensureActive()
                     withContext(NonCancellable) {
                         val created = mutableListOf<String>()
-                        val stage = createStage(newId)
+                        val stage = tx.stage
                         try {
-                            val fresh = volumeStore.restorePayloads(File(unpacked, "mounts"), mounts, label, created)
+                            val fresh = volumeStore.restorePayloads(File(unpacked, "mounts"), mounts, label, created, tx)
                             requireSourcesUnreserved(fresh)
                             settings.put("mounts", volumeStore.json(fresh))
-                            Files.createDirectory(stage.toPath())
                             for (entry in listOf("rootfs", "config.json")) {
                                 Files.move(File(unpacked, entry).toPath(), File(stage, entry).toPath())
                             }
-                            publishStage(newId, settings)
+                            publishStage(newId, settings, stage)
                         } catch (e: Exception) {
-                            runCatching { SafeFiles.deleteTree(stage) }.onFailure(e::addSuppressed)
-                            runCatching { volumeStore.rollback(created) }.onFailure(e::addSuppressed)
+                            if (Files.notExists(dir(newId).toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                                runCatching { volumeStore.rollback(created) }.onFailure {
+                                    removeWork = false
+                                    e.addSuppressed(it)
+                                }
+                            } else removeWork = false
                             throw e
                         }
-                        refresh()
+                        // Refresh before exposing DONE. A committed restore must survive a late timeout.
+                        try { refresh() } finally { onPublished(newId) }
                     }
                 } } }
                 newId
             } finally {
-                if (coreTargetIdle(work)) SafeFiles.deleteTree(work)
+                withContext(NonCancellable) {
+                    if (removeWork && coreTargetIdle(work) && transferIo.idle) {
+                        runCatching { SafeFiles.deleteTree(work) }.onFailure { task("恢复临时文件待核对") }
+                    }
+                    volumeMutex.withLock {
+                        activeRestores.remove(newId)
+                        recheckRestores()
+                    }
+                }
             }
         }
     }
 
     suspend fun exportImage(id: String, uri: Uri, format: String = "docker") = exportImageTo(id, format) { temp ->
         val output = uriOutput(uri) ?: error("无法写入所选归档位置")
-        val input = try { Files.newInputStream(temp.toPath()) } catch (e: Exception) { runCatching { closeOwnedTransfer(output) }.onFailure { e.addSuppressed(it) }; throw e }
-        copyStreams(input, output, 10L shl 30)
+        val input = try { Files.newInputStream(temp.toPath()) } catch (e: Exception) { runCatching { transferIo.closeOwnedTransfer(output) }.onFailure { e.addSuppressed(it) }; throw e }
+        transferIo.copyStreams(input, output, 10L shl 30)
     }
-    suspend fun exportImageStream(id: String, output: OutputStream, format: String = "docker") = ownedTransfer(output) { claim ->
+    suspend fun exportImageStream(id: String, output: OutputStream, format: String = "docker") = transferIo.ownedTransfer(output) { claim ->
         exportImageTo(id, format) { temp ->
-            val input = Files.newInputStream(temp.toPath()); claim(); copyStreams(input, output, 10L shl 30)
+            val input = Files.newInputStream(temp.toPath()); claim(); transferIo.copyStreams(input, output, 10L shl 30)
         }
     }
     private suspend fun exportImageTo(id: String, format: String, deliver: suspend (File) -> Unit) = withContext(Dispatchers.IO) {
@@ -1791,18 +1854,57 @@ class Engine internal constructor(
     }
     fun imageDefaults(id: String): ImageDefaults = ImageDefaults.from(config(imageDir(id)))
     fun containerDefaults(id: String): ImageDefaults = defaultsFor(config(dir(id)), meta(id).getString("imageId"))
-    suspend fun refreshImageMetadata(id: String) = withContext(Dispatchers.IO) {
+    suspend fun refreshImageMetadata(id: String, confirmedArchiveDigest: String? = null) = withContext(Dispatchers.IO) {
         lock("image-$id").withLock {
-            core(listOf("metadata-refresh", imageDir(id).canonicalPath))
+            val directory = imageDir(id)
+            requireCoreTargetIdle(directory)
+            val args = mutableListOf("metadata-refresh", directory.canonicalPath)
+            if (confirmedArchiveDigest != null) {
+                val saved = config(directory)
+                require(images.value.any { it.id == id && it.canConfirmArchive && it.digest == confirmedArchiveDigest } &&
+                    saved.optString("digest") == confirmedArchiveDigest &&
+                    ImageLocalMetadata.read(directory).canConfirmArchive(saved, pullTaskStore.getOrNull(id) != null)) {
+                    context.getString(R.string.home_archive_changed)
+                }
+                args.addAll(listOf("--confirm-archive", confirmedArchiveDigest))
+            }
+            core(args, namespaceTargets = listOf(directory.canonicalPath))
             inventory.withLock { refresh() }
         }
     }
     fun configuredMounts(id: String): List<VolumeMount> = volumeStore.readMounts(meta(id), id)
+    internal suspend fun unavailableMappings(id: String): List<VolumeMount> = withContext(Dispatchers.IO) {
+        volumeMutex.withLock { volumeStore.workspace.unavailableMappings(configuredMounts(id)) }
+    }
+
+    internal suspend fun repairMapping(id: String, old: VolumeMount, replacement: String?) = withContext(Dispatchers.IO) {
+        lock(id).withLock { volumeMutex.withLock { runtimeMountMutex.withLock {
+            requireContainer(id)
+            check(scope.isActive && processes[id] == null && sessions[id].isNullOrEmpty()) { "请先停止容器和终端会话" }
+            requireCoreTargetIdle(dir(id))
+            val current = meta(id)
+            check(!current.optBoolean("upgradeRestoreRequired") && current.optBoolean("upgradeDataReady", true)) {
+                "请先核对升级恢复状态"
+            }
+            val mounts = volumeStore.readMounts(current, id)
+            val next = volumeStore.workspace.repairMapping(mounts, old, replacement)
+            requireSourcesUnreserved(mounts + next)
+            val updated = JSONObject(current.toString()).put("schemaVersion", 3).put("mounts", volumeStore.json(next))
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                save(File(dir(id), "meta.prev.json"), current)
+                save(File(dir(id), "meta.json"), updated)
+                inventory.withLock { refresh() }
+            }
+        } } }
+    }
+
     suspend fun removeVolume(id: String) = withContext(Dispatchers.IO) {
         volumeMutex.withLock { requireCoreTargetIdle(volumeStore.directory(id)); volumeStore.remove(id, containerRoot); inventory.withLock { refresh() } }
     }
     suspend fun editAndRestart(id: String, cmd: List<String>?, env: Map<String, String>, workdir: String,
-        ports: List<String>?, mounts: List<MountRequest>, restart: Boolean, name: String? = null) = withContext(Dispatchers.IO) {
+        ports: List<String>?, mounts: List<MountRequest>, restart: Boolean, name: String? = null,
+        expectedMounts: List<VolumeMount>? = null) = withContext(Dispatchers.IO) {
         require(name == null || name.isNotBlank()) { "容器名称不能为空" }
         MountRules.validate(mounts)
         val normalizedPorts = ports?.let { ConfigEdits.ports(it.joinToString(" ")) }
@@ -1816,6 +1918,14 @@ class Engine internal constructor(
             RuntimeRules.environment(strings(cfg.optJSONArray("env")), env)
             RuntimeRules.workdir(cfg.optString("workingDir"), workdir)
             val old = meta(id); val previousMounts = volumeStore.readMounts(old, id)
+            check(expectedMounts == null || expectedMounts == previousMounts) { "保存的挂载已变化，请重新载入配置后再试" }
+            // Reject a known broken retained mapping before stopping a healthy generation.
+            volumeMutex.withLock {
+                val retained = mounts.filter { it.sourceKind == MountSource.WORKSPACE }
+                    .associateBy { MountRules.workspacePath(it.sourcePath) }
+                previousMounts.filter { it.sourceKind == MountSource.WORKSPACE && it.sourcePath in retained }
+                    .forEach { volumeStore.source(it) }
+            }
             save(File(dir(id), "meta.prev.json"), old)
             if (processes[id] != null) stopLocked(id)
             var committed = false
@@ -2079,7 +2189,12 @@ class Engine internal constructor(
                     withTimeoutOrNull(200) { runCatching { terminalFrame(run, JSONObject().put("type", "close")) } }
                 }
                 terminalStore.update(run.id, "CLOSING", error = run.error)
-                terminate(run.process, deadline); closeProcessIo(run.process); drainReader(run.process, run.reader)
+                terminate(run.process, deadline)
+                // Android interrupts a pending read if another thread closes its pipe.
+                // Allow the PTY's final output and exit frame to reach EOF first. Natural
+                // exit already had a grace period above while ACKs were still accepted.
+                drainReader(run.process, run.reader, eofWaitMs = if (requested) 1000 else 150)
+                closeProcessIo(run.process)
                 val writes = run.writes.toList(); writes.forEach { it.cancel() }
                 check(withTimeoutOrNull(600) { writes.joinAll(); true } == true) { "终端输入IO仍在收尾" }
                 val code = run.reportedExit ?: run.process.exitValue()
@@ -2219,7 +2334,7 @@ class Engine internal constructor(
                 }
                 val input = Files.newInputStream(output.toPath())
                 val destination = try { uriOutput(uri) ?: error("无法写入所选文档") } catch (e: Exception) { input.close(); throw e }
-                copyStreams(input, destination, 10L shl 30)
+                transferIo.copyStreams(input, destination, 10L shl 30)
             } finally { cleanupFileTemps(output) }
         }
     }
@@ -2297,14 +2412,8 @@ class Engine internal constructor(
         val upgrading = upgradeRuns.values.toList().map { it.job }
         upgrading.forEach { it.cancel() }
         check(withTimeoutOrNull(7000) { upgrading.joinAll(); true } == true) { "升级备份仍在收尾，不能宣称引擎已关闭" }
-        val activeTransfers = transferJobs.entries.toList()
-        activeTransfers.forEach { it.key.cancel() }
-        val closingTransfers = activeTransfers.map { entry -> scope.async {
-            runCatching { entry.value.first.close() }; runCatching { entry.value.second.close() }
-        } }
-        val transferring = pendingTransfers.toList() + activeTransfers.map { it.key } + closingTransfers
-        transferring.forEach { if (it !in closingTransfers) it.cancel() }
-        check(withTimeoutOrNull(3000) { transferring.joinAll(); true } == true) { "传输IO仍在收尾" }
+        documentTransfers.shutdown()
+        transferIo.shutdown()
         pullRuns.keys.toList().forEach { stopPull(it, remove = false, paused = false) }
         unreapedCores.toList().forEach { p ->
             terminate(p); drainCore(p); closeProcessIo(p); check(settledCore(p)); unreapedCores.remove(p)

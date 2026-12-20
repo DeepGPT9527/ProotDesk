@@ -57,6 +57,13 @@ class PullCompletionTrackerTest {
         assertNull(selectedCompletedImage(null, tasks, listOf(other)))
     }
 
+    @Test fun staleOrAmbiguousCompletionCannotEnableCreate() {
+        val image = ImageRecord("picked", "alpine:latest", "sha256:abc")
+        assertNull(completedPullImage(task(image.id, PullState.FAILED), listOf(image)))
+        assertNull(completedPullImage(task(image.id), listOf(image, image)))
+        assertNull(completedPullImage(task(image.id), listOf(image.copy(reference = "other"))))
+    }
+
     @Test fun uiCrashSummaryOmitsExceptionDetailsAndKeepsEditorFrame() {
         val error = IllegalStateException("private command and token")
         error.stackTrace = Array(8) { StackTraceElement("android.Framework", "draw", null, it) } +

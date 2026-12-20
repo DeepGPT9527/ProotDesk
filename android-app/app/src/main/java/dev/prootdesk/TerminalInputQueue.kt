@@ -4,6 +4,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** One bounded FIFO for terminal input and control keys. Never retries writes. */
 internal class TerminalInputQueue(capacity: Int = 32) {
@@ -27,8 +29,11 @@ internal class TerminalInputQueue(capacity: Int = 32) {
             for (request in requests) {
                 try { write(request.sessionId, request.text, request.generation); request.result.complete(Unit) }
                 catch (e: Exception) {
-                    request.result.completeExceptionally(e)
-                    if (e is CancellationException) throw e
+                    // A cancelled write alone must not stop the worker. Owner cancellation still drains the queue.
+                    if (e is CancellationException) {
+                        request.result.completeExceptionally(IllegalStateException("终端输入中断，结果未知", e))
+                        currentCoroutineContext().ensureActive()
+                    } else request.result.completeExceptionally(e)
                 } finally { outstanding.decrementAndGet() }
             }
         } finally { close() }

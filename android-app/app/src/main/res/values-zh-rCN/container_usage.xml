@@ -1,0 +1,13 @@
+<resources>
+    <string name="usage_title">资源占用</string>
+    <string name="usage_close">关闭</string>
+    <string name="usage_unknown">未知</string>
+    <string name="usage_waiting">采样中…</string>
+    <string name="usage_cpu">CPU</string>
+    <string name="usage_memory">常驻内存（RSS）</string>
+    <string name="usage_processes">存活进程数</string>
+    <string name="usage_stopped">容器已不在运行，已停止采样。</string>
+    <string name="usage_unavailable">无法读取进程数据，或采样期间进程已变化。稍后会自动重试。</string>
+    <string name="usage_interval">仅在弹窗位于前台时约每 2 秒更新一次。CPU 需采样两次。</string>
+    <string name="usage_notes">估算范围包括容器、命令和终端的可见进程。单核满载为 100％，多核可超过 100％。RSS 按进程累加，共享内存可能重复计算。</string>
+</resources>

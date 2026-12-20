@@ -91,24 +91,6 @@ internal fun DiscardChangesDialog(onDiscard: () -> Unit, onContinue: () -> Unit)
         onConfirm = onDiscard, onDismiss = onContinue)
 }
 
-// Exception messages can contain command lines, credentials or private paths.
-internal fun uiCrashSummary(exception: Throwable): String {
-    val frames = exception.stackTrace
-    val trace = (frames.take(3) + frames.filter { it.className.startsWith("dev.prootdesk.") }.take(5))
-        .distinct().joinToString(" <- ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
-    return "UI crash ${exception.javaClass.name} $trace".take(1200)
-}
-
-private class UiCrashHandler(
-    private val engine: Engine,
-    private val previous: Thread.UncaughtExceptionHandler,
-) : Thread.UncaughtExceptionHandler {
-    override fun uncaughtException(thread: Thread, exception: Throwable) {
-        runCatching { engine.clientEvent(uiCrashSummary(exception), true) }
-        previous.uncaughtException(thread, exception)
-    }
-}
-
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(newBase.withAppLanguage())
@@ -208,6 +190,7 @@ fun App(engine: Engine) {
     var importRevision by rememberSaveable { mutableIntStateOf(0) }
     var importRequest by rememberSaveable { mutableStateOf<ImageImportSubmission?>(null) }
     var exportDialog by remember { mutableStateOf<ImageRecord?>(null) }
+    var archiveDialog by remember { mutableStateOf<ImageRecord?>(null) }
     var exportFormat by remember { mutableStateOf("docker") }
     var exportRequest by rememberSaveable { mutableStateOf<ImageExportRequest?>(null) }
     var imageIoBusy by remember { mutableStateOf(false) }
@@ -235,7 +218,8 @@ fun App(engine: Engine) {
             busy++
             try { op() }
             catch (e: Exception) {
-                error = operationFailure(e, "操作失败") { engine.clientEvent(it, true) }
+                val detail = operationFailure(e, "操作失败") { engine.clientEvent(it, true) }
+                error = if (e is MappingSourceUnavailable) context.getString(R.string.mapping_unavailable) else detail
             } finally { busy-- }
         }
     }
@@ -364,6 +348,7 @@ fun App(engine: Engine) {
                             onCreateFrom = { im -> editImageId = im.id; editContainerId = null },
                             onExport = { im -> exportFormat = "docker"; exportDialog = im },
                             onDeleteImage = { im -> deletion = true to im.id },
+                            onConfirmArchive = { archiveDialog = it },
                             onPull = { pull = true }, onImport = { importDialog = true }, onNewContainer = { newContainer = true },
                         )
                         }
@@ -424,6 +409,17 @@ fun App(engine: Engine) {
         Hint(context.getString(R.string.action_import_hint))
         DsField(importReference, { if (it != importReference) { importRevision++; importReference = it } }, label = context.getString(R.string.action_import_reference), mono = true)
         Callout(context.getString(R.string.action_import_warning))
+    }
+    archiveDialog?.let { im ->
+        ConfirmDialog(title = context.getString(R.string.home_archive_title), subtitle = im.reference,
+            text = context.getString(R.string.home_archive_warning), confirmLabel = context.getString(R.string.home_archive_confirm),
+            confirmEnabled = !imageIoBusy, onDismiss = { archiveDialog = null }, onConfirm = {
+                archiveDialog = null
+                imageIo {
+                    engine.refreshImageMetadata(im.id, im.digest)
+                    android.widget.Toast.makeText(context, R.string.home_archive_done, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }, extra = { Text(im.digest, style = Ds.mono) })
     }
     exportDialog?.let { im ->
         DsDialog(title = context.getString(R.string.action_export_title), subtitle = im.reference, onDismiss = { exportDialog = null }, buttons = {
@@ -491,10 +487,16 @@ fun App(engine: Engine) {
             }
         })
     }
-    val canShowPullCompletion = promptCreateAfterPull && !covered && tab == 1 && busy == 0 &&
+    val documentTransfer by engine.documentTransfers.state.collectAsStateWithLifecycle()
+    val canShowPrompt = !covered && busy == 0 && archiveDialog == null &&
+        importRequest == null && exportRequest == null && documentTransfer == null &&
         !pull && !newContainer && !importDialog && exportDialog == null && !imageIoBusy &&
         deletion == null && upgrade == null && deletePullId == null && lifecycleState == Lifecycle.State.RESUMED
-    if (canShowPullCompletion && pullCompletionNotices.isNotEmpty()) {
+    val showPull = canShowPrompt && promptCreateAfterPull && tab == 1 && pullCompletionNotices.isNotEmpty()
+    CrashRecoveryPrompt(engine.crashRecovery, visible = canShowPrompt && !showPull,
+        onReview = { settingsPage = SettingsPage.Volumes },
+        onLogs = { logMode = "engine"; tab = 3 })
+    if (showPull) {
         PullCompletionPrompt(pullCompletionNotices, images,
             onLater = { pullCompletionNotices = emptyList() },
             onDisable = {

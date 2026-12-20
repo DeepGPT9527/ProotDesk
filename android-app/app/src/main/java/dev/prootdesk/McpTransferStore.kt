@@ -26,6 +26,9 @@ class McpTransferStore(private val root: File, private val onJobChange: () -> Un
         var size = 0L
         var sha256: String? = null
         var imageId: String? = null
+        var containerId: String? = null
+        var progress: ContainerTransferProgress? = null
+        var failure: String? = null
         var job: Job? = null
         var reserved = expectedSize
         var stream: java.io.Closeable? = null
@@ -36,7 +39,8 @@ class McpTransferStore(private val root: File, private val onJobChange: () -> Un
         root.mkdirs(); require(Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) { "Unsafe MCP transfer directory" }
         // No transfers survive App restart. Sweep only generated filenames in MCP's own private directory, never follow symlinks.
         root.listFiles().orEmpty().filter { it.name.matches(Regex("[a-f0-9-]{36}\\.part")) }.forEach {
-            require(it.parentFile?.canonicalFile == root.canonicalFile); Files.deleteIfExists(it.toPath())
+            require(it.parentFile?.canonicalFile == root.canonicalFile)
+            if (!Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS)) Files.deleteIfExists(it.toPath())
         }
     }
     private fun row(id: String): Transfer = rows[id]?.also { it.touched = now() } ?: error("Transfer unavailable")
@@ -105,10 +109,21 @@ class McpTransferStore(private val root: File, private val onJobChange: () -> Un
         row(id).job = job; jobs.add(job)
         job.invokeOnCompletion { jobs.remove(job); runCatching(onJobChange) }
     }
-    @Synchronized fun complete(id: String, imageId: String? = null) {
+    @Synchronized internal fun report(id: String, event: ContainerTransferProgress) {
         val r = rows[id] ?: return
         if (r.state != "EXPORTING" && r.state != "IMPORTING") return
-        r.stream = null; r.job = null; r.touched = now(); r.imageId = imageId
+        val stages = if (r.direction == "download") listOf("pack", "write") else listOf("read", "unpack", "publish")
+        val old = r.progress
+        if (event.bytes < 0 || event.stage !in stages) return
+        if (old != null && (stages.indexOf(old.stage) > stages.indexOf(event.stage) ||
+                (old.stage == event.stage && old.bytes > event.bytes))) return
+        r.progress = event
+    }
+
+    @Synchronized fun complete(id: String, imageId: String? = null, containerId: String? = null) {
+        val r = rows[id] ?: return
+        if (r.state != "EXPORTING" && r.state != "IMPORTING") return
+        r.stream = null; r.job = null; r.touched = now(); r.imageId = imageId; r.containerId = containerId
         if (r.direction == "download") { r.sha256 = r.digest.digest().joinToString("") { "%02x".format(it) }; r.state = "READY" }
         else {
             r.state = "DONE"
@@ -120,10 +135,23 @@ class McpTransferStore(private val root: File, private val onJobChange: () -> Un
         Files.deleteIfExists(r.file.toPath())
         r.reserved = 0L
     }
-    @Synchronized fun failed(id: String) {
+    @Synchronized fun failed(id: String, cause: Exception? = null) {
         val r = rows[id] ?: return
         if (r.state == "DONE" || r.state == "READY") return
         r.state = "FAILED"; r.touched = now()
+        // No raw exception text, host paths or archive entries are returned to clients.
+        r.failure = when {
+            cause is TimeoutCancellationException -> "Transfer timed out. Check existing containers before retrying."
+            cause is ArchiveSizeExceeded -> "Archive exceeds the 512 MiB MCP limit. Use the app file picker."
+            cause is RestoreNameConflict -> RESTORE_NAME_HINT
+            cause is BackupConflict -> "Stop the container and other containers sharing its data before backup."
+            cause?.hasMappingFailure() == true -> MAPPING_RECOVERY_HINT
+            cause != null && fileErrorHint(cause) == R.string.files_space -> "Free up storage on the device before retrying."
+            cause != null && fileErrorHint(cause) == R.string.files_denied -> "Check read and write access before retrying."
+            r.progress?.stage == "publish" -> "Check the container name, available storage and active workspace mappings."
+            r.progress?.stage == "unpack" -> "Check the ProotDesk container backup format and available storage."
+            else -> "Check transfer size, digest, available storage and app logs."
+        }
         runCatching { r.stream?.close() }
         r.stream = null; r.job = null
         releaseStaging(r)
@@ -142,11 +170,23 @@ class McpTransferStore(private val root: File, private val onJobChange: () -> Un
         val r = rows.remove(id) ?: return
         r.state = "CANCELLED"; r.job?.cancel(); runCatching { r.stream?.close() }; Files.deleteIfExists(r.file.toPath())
     }
-    @Synchronized fun expire() { rows.values.filter { now() - it.touched > MCP_TRANSFER_TTL_MS }.map { it.id }.forEach(::remove) }
-    @Synchronized fun closeAll() { rows.keys.toList().forEach(::remove) }
+    // One undeletable file must not leave the other handles or jobs usable after a policy change.
+    private fun removeAll(ids: List<String>) {
+        var first: Exception? = null
+        for (id in ids) {
+            try { remove(id) } catch (failure: Exception) { if (first == null) first = failure }
+        }
+        first?.let { throw it }
+    }
+    @Synchronized fun expire() { removeAll(rows.values.filter { now() - it.touched > MCP_TRANSFER_TTL_MS }.map { it.id }) }
+    @Synchronized fun closeAll() { removeAll(rows.keys.toList()) }
     fun activeJobs(): Int = jobs.count { !it.isCompleted }
     private fun json(r: Transfer) = JSONObject().put("transferId", r.id).put("direction", r.direction).put("state", r.state)
         .put("size", r.size).put("expectedSize", if (r.direction == "upload") r.expectedSize else JSONObject.NULL)
         .put("sha256", r.sha256 ?: JSONObject.NULL).put("imageId", r.imageId ?: JSONObject.NULL)
+        .put("containerId", r.containerId ?: JSONObject.NULL).put("error", r.failure ?: JSONObject.NULL)
+        .put("stage", r.progress?.stage ?: JSONObject.NULL)
+        .put("stageBytes", r.progress?.bytes ?: JSONObject.NULL)
+        .put("stageTotalBytes", r.progress?.totalBytes ?: JSONObject.NULL)
         .put("maxChunkBytes", MCP_TRANSFER_CHUNK).put("expiresAfterIdleMs", MCP_TRANSFER_TTL_MS)
 }

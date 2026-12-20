@@ -92,4 +92,87 @@ class McpTransferStoreTest {
         store.closeAll(); assertTrue(job.isCancelled); rejects { store.status(id) }
         rejects { stream.write(byteArrayOf(1)) }
     }
+    @Test fun failedFileDeletionStillInvalidatesEveryTransferAndCancelsAllJobs() {
+        val root = FilesForMcpTests.temp()
+        try {
+            val directory = File(root, "transfers")
+            val store = McpTransferStore(directory)
+            val first = store.beginExport().getString("transferId")
+            val second = store.beginExport().getString("transferId")
+            val firstJob = kotlinx.coroutines.Job()
+            val secondJob = kotlinx.coroutines.Job()
+            store.attachJob(first, firstJob)
+            store.attachJob(second, secondJob)
+            val file = File(directory, "$first.part")
+            assertTrue(file.delete())
+            assertTrue(file.mkdir())
+            File(file, "unrelated").writeText("private")
+            assertThrows(java.io.IOException::class.java) { store.closeAll() }
+            assertTrue(firstJob.isCancelled)
+            assertTrue(secondJob.isCancelled)
+            assertEquals(0, store.activeJobs())
+            rejects { store.status(first) }
+            rejects { store.status(second) }
+            assertTrue(File(file, "unrelated").isFile)
+            assertFalse(File(directory, "$second.part").exists())
+            store.beginExport()
+        } finally { FilesForMcpTests.clean(root) }
+    }
+    @Test fun backupProgressIsStageLocalAndNeverPublishesIncompleteBytes() = fixture { store ->
+        val id = store.beginExport().getString("transferId")
+        store.report(id, ContainerTransferProgress("pack", 75))
+        assertTrue(store.status(id).isNull("stageTotalBytes"))
+        store.report(id, ContainerTransferProgress("write", 8, 75))
+        store.report(id, ContainerTransferProgress("pack", 100))
+        store.report(id, ContainerTransferProgress("write", 2, 75))
+        val status = store.status(id)
+        assertEquals("write", status.getString("stage"))
+        assertEquals(8L, status.getLong("stageBytes"))
+        assertEquals(75L, status.getLong("stageTotalBytes"))
+        assertEquals(0, status.getInt("size"))
+        rejects { store.read(id, 0, 1) }
+        store.failed(id, IllegalStateException("private", MappingSourceUnavailable("private path")))
+        val failure = store.status(id)
+        assertTrue(failure.getString("error").contains("Edit configuration"))
+        assertFalse(failure.toString().contains("private"))
+        store.complete(id)
+        assertEquals("FAILED", store.status(id).getString("state"))
+    }
+
+    @Test fun publishedContainerSurvivesTimeoutOrLateProgress() = fixture { store ->
+        val data = "archive".toByteArray()
+        val id = store.beginUpload(data.size.toLong(), sha(data)).getString("transferId")
+        store.append(id, 0, Base64.getEncoder().encodeToString(data))
+        store.sealForImport(id).close()
+        store.report(id, ContainerTransferProgress("unpack", 7, 7))
+        store.report(id, ContainerTransferProgress("publish", 0))
+        store.complete(id, containerId = "restored")
+        store.failed(id)
+        store.complete(id, "wrong")
+        store.report(id, ContainerTransferProgress("read", 9))
+        val status = store.status(id)
+        assertEquals("DONE", status.getString("state"))
+        assertEquals("restored", status.getString("containerId"))
+        assertTrue(status.isNull("imageId"))
+        assertTrue(status.isNull("error"))
+        assertEquals("publish", status.getString("stage"))
+    }
+
+    @Test fun diskAndPermissionFailuresShowAdviceWithoutArchivePaths() = fixture { store ->
+        for ((message, hint) in listOf("ENOSPC" to "storage", "permission denied" to "access")) {
+            val id = store.beginExport().getString("transferId")
+            store.failed(id, browserFileFailure("/private/file $message"))
+            val text = store.status(id).getString("error")
+            assertTrue(text.contains(hint))
+            assertFalse(text.contains("/private"))
+        }
+    }
+    @Test fun oversizeBackupSuggestsLocalPickerAndReleasesSlot() = fixture { store ->
+        val id = store.beginExport().getString("transferId")
+        store.failed(id, ArchiveSizeExceeded())
+        assertTrue(store.status(id).getString("error").contains("512 MiB"))
+        store.beginExport()
+        store.beginExport()
+        Unit
+    }
 }

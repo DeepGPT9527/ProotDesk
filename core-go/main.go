@@ -20,7 +20,7 @@ import (
 )
 
 type Config struct {
-	ImportedArchive bool     `json:"importedArchive,omitempty"`
+	ImportedArchive bool     `json:"importedArchive"` // A missing key is reserved for legacy images with unknown origin.
 	Image           string   `json:"image"`
 	Digest          string   `json:"digest"`
 	Platform        string   `json:"platform"`
@@ -60,20 +60,20 @@ func main() {
 	}
 	var err error
 	if len(os.Args) < 3 {
-		err = errors.New("usage: core container-backup <manifest> <output> | container-restore <archive> <newTarget> | pull <ref> <imageDir> | image-import <archive> <destObject> [reference] | image-export <object> <newArchive> [docker|oci] | metadata-refresh <imageDir> | clone <imageDir> <containerDir> | volume-init <objectDir> <guestPath> <volumeDir> | mount-init <objectDir> <guestPath> <newHostPath> <file|directory> | copy-path <source> <newDest> | verify <rootfs>")
+		err = errors.New("usage: core container-backup <manifest> <output> | container-restore <archive> <newTarget> | pull <ref> <imageDir> | image-import <archive> <destObject> [reference] | image-export <object> <newArchive> [docker|oci] | metadata-refresh <imageDir> [--confirm-archive <digest>] | clone <imageDir> <containerDir> | volume-init <objectDir> <guestPath> <volumeDir> | mount-init <objectDir> <guestPath> <newHostPath> <file|directory> | copy-path <source> <newDest> | verify <rootfs>")
 	} else {
 		switch os.Args[1] {
 		case "container-restore":
 			if len(os.Args) != 4 {
 				err = errors.New("container-restore archive newTarget")
 			} else {
-				err = containerRestore(os.Args[2], os.Args[3])
+				err = containerRestore(os.Args[2], os.Args[3], os.Stdout)
 			}
 		case "container-backup":
 			if len(os.Args) != 4 {
 				err = errors.New("container-backup manifest output")
 			} else {
-				err = containerBackup(os.Args[2], os.Args[3])
+				err = containerBackup(os.Args[2], os.Args[3], os.Stdout)
 			}
 		case "pull":
 			if len(os.Args) != 4 {
@@ -114,11 +114,7 @@ func main() {
 				err = mountInit(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
 			}
 		case "metadata-refresh":
-			if len(os.Args) != 3 {
-				err = errors.New("metadata-refresh requires image directory")
-			} else {
-				err = metadataRefresh(os.Args[2])
-			}
+			err = metadataRefresh(os.Args[2], os.Args[3:]...)
 		case "clone":
 			if len(os.Args) != 4 {
 				err = errors.New("clone requires image and destination")

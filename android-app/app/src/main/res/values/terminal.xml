@@ -72,4 +72,12 @@
         <item quantity="one">Switch session (%1$d session)</item>
         <item quantity="other">Switch session (%1$d sessions)</item>
     </plurals>
+    <string name="term_ended">Session ended. Switch sessions or open a new shell.</string>
+    <string name="term_container_stopped">Session ended. Start the container to open a new shell.</string>
+    <string name="term_no_output">The session ended without output.</string>
+    <string name="term_exit_code">Exit code %1$d.</string>
+    <string name="term_notice_composing">Finish selecting text on the keyboard before sending.</string>
+    <string name="term_copy_draft">Copy draft</string>
+    <string name="term_copy_unconfirmed">Copy unconfirmed line</string>
+    <string name="term_copy_failed">The clipboard is unavailable. Try again.</string>
 </resources>

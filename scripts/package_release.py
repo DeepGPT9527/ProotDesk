@@ -27,6 +27,7 @@ BASE_FILES = {
     '.github/dependabot.yml', '.github/ISSUE_TEMPLATE/bug.yml', '.github/ISSUE_TEMPLATE/feature.yml',
     '.github/pull_request_template.md',
     'docs/screenshots/overview-zh.png', 'docs/screenshots/overview-en.png',
+    'docs/screenshots/restore-progress-zh.png', 'docs/screenshots/recovery-zh.png',
     'android-app/gradlew', 'android-app/gradlew.bat', 'android-app/gradle.properties',
     'android-app/gradle/wrapper/gradle-wrapper.jar', 'android-app/gradle/wrapper/gradle-wrapper.properties',
     'android-app/settings.gradle.kts', 'android-app/build.gradle.kts', 'android-app/app/build.gradle.kts',
@@ -36,7 +37,14 @@ BASE_FILES = {
     'scripts/package_release.py', 'scripts/bundle_sources.py', 'scripts/fetch_runtime.py',
     'scripts/collect_licenses.py', 'scripts/gen_icons.py',
 } | {f'docs/{name}.md' for name in ('DOWNLOADER', 'UPGRADES', 'IMAGE-ARCHIVES', 'NETWORK',
-                                    'TERMINAL', 'FILES', 'MCP', 'DESIGN')}
+                                    'TERMINAL', 'FILES', 'MCP', 'DESIGN', 'CONTAINER-BACKUP',
+                                    'DIAGNOSTICS', 'RESOURCE-USAGE', 'STABILITY', 'TODO-ROUND4',
+                                    'MCP-ROUND4', 'ROUND12-REPORT', 'ROUND13-REPORT', 'ROUND14-REPORT')}
+
+# The changelog and validation reports link to earlier releases in the source archive.
+for previous in ('0.0.1-beta', '0.0.1', '0.0.2'):
+    BASE_FILES.update(f'docs/{kind}-{previous}.md' for kind in ('RELEASE', 'VALIDATION', 'NATIVE-VALIDATION'))
+    BASE_FILES.add(f'docs/TEST-SUMMARY-{previous}.json')
 
 
 def build_metadata():

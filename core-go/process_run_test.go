@@ -54,7 +54,7 @@ func startProcessHarness(t *testing.T, argv ...string) *processHarness {
 func startProcessHarnessWithControl(t *testing.T, control string, argv ...string) *processHarness {
 	t.Helper()
 	dir := t.TempDir()
-	h := &processHarness{control: filepath.Join(dir, "control"), output: filepath.Join(dir, "output"), done: make(chan struct{})}
+	h := &processHarness{control: filepath.Join(dir, "test.control"), output: filepath.Join(dir, "output"), done: make(chan struct{})}
 	if err := os.WriteFile(h.control, []byte(control), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -340,5 +340,32 @@ func TestProcessStatHandlesSpacesAndClosingParentheses(t *testing.T) {
 	}
 	if _, _, err := processStat("broken"); err == nil {
 		t.Fatal("accepted invalid proc stat")
+	}
+}
+
+func TestSupervisorStatsMarkerLifetime(t *testing.T) {
+	h := startProcessHarness(t, "sleep", "60")
+	marker := h.control + ".pid"
+	if got := awaitProcessFile(t, marker); got != h.cmd.Process.Pid {
+		t.Fatalf("supervisor PID=%d, want %d", got, h.cmd.Process.Pid)
+	}
+	if info, err := os.Stat(marker); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("marker permissions: %v %v", info, err)
+	}
+	h.stop(t)
+	h.wait(t, 143)
+	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+		t.Fatalf("left stats marker: %v", err)
+	}
+}
+
+func TestStatsMarkerNeverOverwritesExistingEntry(t *testing.T) {
+	control := filepath.Join(t.TempDir(), "existing.control")
+	if err := os.WriteFile(control+".pid", []byte("existing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	publishSupervisorPID(control)()
+	if data, err := os.ReadFile(control + ".pid"); err != nil || string(data) != "existing" {
+		t.Fatalf("changed pre-existing marker: %q %v", data, err)
 	}
 }

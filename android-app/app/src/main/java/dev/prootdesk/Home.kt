@@ -122,6 +122,7 @@ internal fun HomePane(
     onUpgradeLogs: (UpgradeTask) -> Unit, onDeleteUpgrade: (UpgradeTask) -> Unit, onSelectContainer: (String) -> Unit,
     onPausePull: (PullTask) -> Unit, onResumePull: (PullTask) -> Unit, onDeletePull: (PullTask) -> Unit, onPullLogs: () -> Unit,
     onCreateFrom: (ImageRecord) -> Unit, onExport: (ImageRecord) -> Unit, onDeleteImage: (ImageRecord) -> Unit,
+    onConfirmArchive: (ImageRecord) -> Unit,
     onPull: () -> Unit, onImport: () -> Unit, onNewContainer: () -> Unit,
 ) {
     // Running containers first; name and ID keep each group stable across inventory refreshes.
@@ -190,7 +191,8 @@ internal fun HomePane(
                             onLogs = onPullLogs, actionBusy = task.id in pullActions)
                     }
                     items(filteredImages, key = { it.id }) { image ->
-                        ImageCard(image, imageIoBusy, { onCreateFrom(image) }, { onExport(image) }, { onDeleteImage(image) })
+                        ImageCard(image, imageIoBusy, { onCreateFrom(image) }, { onExport(image) }, { onDeleteImage(image) },
+                            { onConfirmArchive(image) })
                     }
                 }
             } else {
@@ -318,6 +320,8 @@ private fun ContainerCard(
     val colors = Ds.colors
     val opener = rememberContainerOpener(engine, c, onError)
     var menu by remember(c.id) { mutableStateOf(false) }
+    var showUsage by rememberSaveable(c.id) { mutableStateOf(false) }
+    if (showUsage) ContainerUsageDialog(engine, c) { showUsage = false }
     val running = c.state == Status.RUNNING
     val moving = c.state == Status.STARTING || c.state == Status.STOPPING
     val powerEnabled = (c.state == Status.STOPPED || c.state == Status.ERROR || running) && (c.supersededById == null || running)
@@ -362,6 +366,7 @@ private fun ContainerCard(
             Box(Modifier.weight(1f)) {
                 QuickAction(DsIcons.EllipsisVertical, stringResource(R.string.home_more), { menu = true }, Modifier.fillMaxWidth())
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DsMenuItem(stringResource(R.string.usage_title), { menu = false; showUsage = true }, icon = DsIcons.Cpu, enabled = running)
                     DsMenuItem(stringResource(R.string.home_restart), { menu = false; onRestart() }, icon = DsIcons.RotateCw, enabled = running)
                     DsMenuItem(stringResource(R.string.home_edit), { menu = false; onEdit() }, icon = DsIcons.Pencil, enabled = !moving)
                     DsMenuItem(stringResource(R.string.home_choose_port), { menu = false; opener.request(true) }, icon = DsIcons.Plug, enabled = opener.running && !opener.opening)
@@ -377,7 +382,8 @@ private fun ContainerCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ImageCard(image: ImageRecord, ioBusy: Boolean, onCreate: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit) {
+private fun ImageCard(image: ImageRecord, ioBusy: Boolean, onCreate: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit,
+    onConfirmArchive: () -> Unit) {
     val colors = Ds.colors
     val parts = imageRefParts(image.reference)
     Panel(padding = PaddingValues(0.dp)) {
@@ -395,6 +401,8 @@ private fun ImageCard(image: ImageRecord, ioBusy: Boolean, onCreate: () -> Unit,
             Tag(stringResource(R.string.home_added, (image.addedAt?.let { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it)) } ?: stringResource(R.string.home_unknown))), mono = true)
             Tag(image.defaults.workdir, icon = DsIcons.Folder, mono = true)
             image.defaults.ports.forEach { PortJack(it) }
+            if (image.canConfirmArchive) DsButton(stringResource(R.string.home_archive_source), onConfirmArchive,
+                kind = ButtonKind.Outline, enabled = !ioBusy, compact = true)
         }
         Hairline()
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {

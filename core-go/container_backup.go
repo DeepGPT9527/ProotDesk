@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func containerBackup(manifest, target string) (err error) {
+func containerBackup(manifest, target string, output io.Writer) (err error) {
 	n, err := fsLoad(manifest)
 	if err != nil {
 		return err
@@ -23,9 +23,12 @@ func containerBackup(manifest, target string) (err error) {
 	if err != nil {
 		return err
 	}
+	progress := newBackupProgress(output, "pack", 0)
 	defer func() {
 		if err != nil {
 			os.Remove(target)
+		} else {
+			progress.emit()
 		}
 	}()
 	defer func() {
@@ -33,7 +36,7 @@ func containerBackup(manifest, target string) (err error) {
 			err = e
 		}
 	}()
-	gz := gzip.NewWriter(&backupWriter{f, fsMaxExport})
+	gz := gzip.NewWriter(&backupWriter{io.MultiWriter(f, progress), fsMaxExport})
 	defer func() {
 		if e := gz.Close(); err == nil {
 			err = e

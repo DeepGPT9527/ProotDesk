@@ -11,6 +11,9 @@ import android.content.res.Resources
 import android.os.Build
 import android.os.IBinder
 import androidx.annotation.PluralsRes
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.*
 
 /** Invoked on the service thread. Keep slow listener shutdown and settings writes on IO. */
@@ -32,83 +35,173 @@ internal class NotificationStop(private val scope: CoroutineScope) {
     }
 }
 
-// Android must receive startForeground before a short-lived job may stop the service.
-internal class ForegroundRequests {
-    private var pending = false
-    private var wanted = false
+// A short-lived job must wait for Android to acknowledge startForeground before
+// stopping. A delayed callback may only acknowledge the start that issued it.
+internal class ForegroundRequests(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    class Request(val id: Long, val issuedAt: Long) {
+        private val ready = CountDownLatch(1)
+        @Volatile private var successful = false
 
-    @Synchronized fun sync(active: Boolean, start: () -> Unit, stop: () -> Unit) {
-        wanted = active
-        if (pending) return
-        if (!active) return stop()
-        pending = true
-        try {
-            start()
-        } catch (e: Exception) {
-            pending = false
-            throw e
+        fun finish(promoted: Boolean) {
+            successful = promoted
+            ready.countDown()
+        }
+
+        fun awaitPromotion(timeoutMs: Long = PROMOTION_TIMEOUT_MS) {
+            if (!ready.await(timeoutMs, TimeUnit.MILLISECONDS)) throw TimeoutException("Foreground promotion timed out")
+            check(successful) { "Foreground promotion failed" }
         }
     }
 
+    private var sequence = 0L
+    private var pending: Request? = null
+    private var wanted = false
+
+    fun sync(active: Boolean, start: () -> Unit, stop: () -> Unit) {
+        request(active, { start() }, stop)
+    }
+
+    @Synchronized fun request(active: Boolean, start: (Long) -> Unit, stop: () -> Unit): Request? {
+        wanted = active
+        pending?.let { previous ->
+            // A timeout never authorizes an early stop. A new active request can
+            // retry if Android never delivered the earlier start command.
+            if (!active || now() - previous.issuedAt < PROMOTION_TIMEOUT_MS) return previous
+            previous.finish(false)
+        }
+        if (!active) { stop(); return null }
+        val request = Request(++sequence, now())
+        pending = request
+        try {
+            start(request.id)
+        } catch (e: Exception) {
+            pending = null
+            request.finish(false)
+            throw e
+        }
+        return request
+    }
+
     @Synchronized fun promoted(stop: () -> Unit) {
-        if (!pending) return
-        pending = false
+        pending?.let { promoted(it.id, stop) }
+    }
+
+    @Synchronized fun promoted(id: Long, stop: () -> Unit) {
+        val request = pending ?: return
+        if (request.id != id) return
+        pending = null
+        request.finish(true)
         if (!wanted) stop()
+    }
+
+    @Synchronized fun failed(id: Long) {
+        val request = pending ?: return
+        if (request.id != id) return
+        pending = null
+        request.finish(false)
+    }
+
+    companion object { const val PROMOTION_TIMEOUT_MS = 4_000L }
+}
+
+/** Optional notification details must never prevent the initial foreground promotion. */
+internal class ForegroundNotification(
+    private val initial: () -> Unit,
+    private val details: () -> Unit,
+    private val report: (String) -> Unit,
+) {
+    private var active = false
+
+    fun promote(): Boolean {
+        if (!active) {
+            try { initial(); active = true }
+            catch (_: Exception) { runCatching { report("Foreground notification promotion failed") } }
+        }
+        return active
+    }
+
+    fun refresh() {
+        if (active) {
+            try { details() }
+            catch (_: Exception) { runCatching { report("Foreground notification update failed") } }
+        }
     }
 }
 
 class ContainerService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val notificationStop = NotificationStop(serviceScope)
+    private val notification = ForegroundNotification(::initialNotification, ::show, ::report)
     companion object {
+        private const val REQUEST_ID = "foregroundRequest"
         private val requests = ForegroundRequests()
 
-        fun sync(context: android.content.Context) {
+        fun sync(context: android.content.Context) = sync(context, awaitPromotion = false)
+
+        /** Only the first MCP start waits, on the host IO thread, outside the request monitor. */
+        internal fun sync(context: android.content.Context, awaitPromotion: Boolean) {
             val intent = Intent(context, ContainerService::class.java)
             val active = Engine.get(context).activityCount() > 0 || McpHost.requiresForegroundService()
-            requests.sync(active, {
-                checkNotNull(context.startForegroundService(intent))
+            val request = requests.request(active, { id ->
+                checkNotNull(context.startForegroundService(intent.putExtra(REQUEST_ID, id)))
             }, { context.stopService(intent) })
+            if (awaitPromotion) checkNotNull(request).awaitPromotion()
         }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     private var notificationLocales: android.os.LocaleList? = null
+    private var localizedChannel = false
 
     private val languageListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == LANGUAGE_KEY) refreshChannelAndNotification()
+        if (key == LANGUAGE_KEY) refreshLanguage()
+    }
+
+    private fun report(message: String) {
+        serviceScope.launch { runCatching { Engine.get(applicationContext).clientEvent(message, true) } }
     }
 
     override fun onDestroy() {
         serviceScope.cancel()
-        if (Build.VERSION.SDK_INT < 33) languagePreferences().unregisterOnSharedPreferenceChangeListener(languageListener)
+        if (Build.VERSION.SDK_INT < 33) runCatching { languagePreferences().unregisterOnSharedPreferenceChangeListener(languageListener) }
         super.onDestroy()
     }
 
     override fun onCreate() {
         super.onCreate()
-        if (Build.VERSION.SDK_INT < 33) languagePreferences().registerOnSharedPreferenceChangeListener(languageListener)
-        refreshChannelAndNotification()
+        // No preferences, Engine initialization, disk writes or summaries before promotion.
+        notification.promote()
+        if (Build.VERSION.SDK_INT < 33) runCatching {
+            languagePreferences().registerOnSharedPreferenceChangeListener(languageListener)
+        }.onFailure { report("Notification language registration failed") }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (newConfig.locales != notificationLocales) refreshChannelAndNotification()
+        if (newConfig.locales != notificationLocales) refreshLanguage()
     }
 
-    private fun refreshChannelAndNotification() {
+    private fun refreshLanguage() {
+        runCatching { createChannel(withAppLanguage().getString(R.string.notification_channel)); localizedChannel = true }
+            .onFailure { report("Notification language update failed") }
+        notification.refresh()
+    }
+
+    private fun createChannel(label: String) {
         notificationLocales = resources.configuration.locales
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel("containers", withAppLanguage().getString(R.string.notification_channel),
-            NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel("containers", label, NotificationManager.IMPORTANCE_LOW))
+    }
+
+    private fun initialNotification() {
+        val label = getString(R.string.notification_channel)
+        createChannel(label)
         val initial = Notification.Builder(this, "containers")
             .setSmallIcon(R.drawable.ic_stat_prootdesk)
-            .setContentTitle(withAppLanguage().getString(R.string.notification_channel))
+            .setContentTitle(label)
             .setOngoing(true).build()
-        // Meet the platform deadline before looking up Engine or collecting the summary.
         promote(initial)
-        show()
     }
 
     private fun show() {
@@ -120,7 +213,9 @@ class ContainerService : Service() {
         val summary = ContainerServiceNotification.summary(
             engine.containers.value, engine.pullTasks.value, engine.upgradeTasks.value, McpHost.notificationStatus(), engine.createTasks.value)
         val localized = withAppLanguage().resources
-        val content = localized.notificationContent(summary)
+        val content = localized.notificationContent(summary) +
+            if (engine.documentTransfers.state.value is DocumentTransfer.Running)
+                "\n" + localized.getString(R.string.notification_document_transfer) else ""
         val stopLabel = localized.getString(R.string.notification_stop)
         val notification = Notification.Builder(this, "containers")
             .setSmallIcon(R.drawable.ic_stat_prootdesk)
@@ -143,17 +238,27 @@ class ContainerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val id = intent?.getLongExtra(REQUEST_ID, -1L) ?: -1L
+        if (!notification.promote()) {
+            requests.failed(id)
+            runCatching { stopSelfResult(startId) }
+            return START_NOT_STICKY
+        }
         if (intent?.action == "stop") {
             val context = applicationContext
-            val engine = Engine.get(context)
             notificationStop.request(
-                stopMcp = { if (McpHost.isRunning()) McpHost.get(context, engine).stop() },
-                stopContainers = { engine.stopAll() },
-                report = { engine.clientEvent(it, true) },
+                stopMcp = { if (McpHost.isRunning()) McpHost.get(context, Engine.get(context)).stop() },
+                stopContainers = { Engine.get(context).stopAll() },
+                report = ::report,
             )
         } else {
-            show()
-            requests.promoted { stopSelfResult(startId) }
+            var stopped = false
+            requests.promoted(id) {
+                stopped = runCatching { stopSelfResult(startId) }.getOrDefault(false)
+            }
+            if (!stopped) {
+                if (localizedChannel) notification.refresh() else refreshLanguage()
+            }
         }
         return START_NOT_STICKY
     }

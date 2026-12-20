@@ -4,15 +4,15 @@
 
 ProotDesk runs Linux userspace on Android without root. Pull `linux/arm64` images, create writable containers with PRoot, and manage them through the terminal, files, logs or an optional local MCP server.
 
-**0.0.2 · Android 8.0+ · ARM64 · version code 20 · `dev.prootdesk`**
+**0.0.3 · Android 8.0+ · ARM64 · version code 21 · `dev.prootdesk`**
 
-[Download signed APK](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.2/ProotDesk-0.0.2-final-arm64-release.apk) · [Release and all assets](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.2) · [Test report](docs/VALIDATION-0.0.2.md) · [Report an issue](https://github.com/DeepGPT9527/ProotDesk/issues)
+[Download signed APK](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.3/ProotDesk-0.0.3-final-arm64-release.apk) · [Release and all assets](https://github.com/DeepGPT9527/ProotDesk/releases/tag/v0.0.3) · [Test report](docs/VALIDATION-0.0.3.md) · [Report an issue](https://github.com/DeepGPT9527/ProotDesk/issues)
 
-Starting with 0.0.1, GitHub releases use the project signing certificate. Android may reject an in-place upgrade from a self-signed beta or debug build. Back up data outside the app and verify recovery first. Uninstalling removes private app data. Device testing is pending.
+Starting with 0.0.1, GitHub releases use the project signing certificate. Android may reject an in-place upgrade from a self-signed beta or debug build. Back up data outside the app and verify recovery first. Uninstalling removes private app data. See the [device checklist](docs/NATIVE-VALIDATION-0.0.3.md) for outstanding upgrade checks.
 
 ## Verify downloads
 
-Download the signed APK, matching source archive, manifest and [SHA256SUMS](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.2/SHA256SUMS) to one directory. Run `sha256sum -c SHA256SUMS`. This excludes GitHub’s auto-generated source archives. Run `apksigner verify --verbose --print-certs` on the APK and compare its certificate fingerprint with `signing.certificateSHA256` in the manifest. Keep the verified fingerprint for future updates.
+Download the signed APK, matching source archive, manifest and [SHA256SUMS](https://github.com/DeepGPT9527/ProotDesk/releases/download/v0.0.3/SHA256SUMS) to one directory. Run `sha256sum -c SHA256SUMS`. This excludes GitHub’s auto-generated source archives. Run `apksigner verify --verbose --print-certs` on the APK and compare its certificate fingerprint with `signing.certificateSHA256` in the manifest. Keep the verified fingerprint for future updates.
 
 > PRoot shares the phone's kernel and network. It offers no security sandbox. Only run trusted images and start with disposable data.
 
@@ -38,6 +38,10 @@ Cmd is an argument array appended to the image's fixed Entrypoint. A blank value
 - **Terminal.** Use an interactive shell for line-oriented work and `exec` in Logs for non-interactive commands. The native terminal starts at 24 rows × 80 columns with `TERM=dumb`. Full-screen apps, styling and automatic resizing are limited. **Input is visible, so never enter passwords.** A PTY acknowledgement confirms receipt of bytes. Check the actual result before retrying after a timeout. [Terminal](docs/TERMINAL.md)
 - **App and background work.** Choose system language, Simplified Chinese or English in Settings. Some screens still include Chinese text. Tap the circled question marks for help. Android may stop foreground services or restrict notifications. The app offers no boot startup, automatic container restart, CPU or memory limits, Docker daemon or API, Dockerfile builds or Docker Compose.
 
+## Resource usage and recovery
+
+Open **More → Resource usage** on a running container for CPU, resident memory and live process estimates. Sampling pauses in the background. Container backup and restore continue across rotation and app switching while the process lives. If Android stops the process, review pending tasks before retrying. An unexpected exit may leave a local incident summary for the next launch. Preview the diagnostic export and choose which details to share. [Backup and restore](docs/CONTAINER-BACKUP.md) · [Resource usage](docs/RESOURCE-USAGE.md) · [Diagnostics](docs/DIAGNOSTICS.md)
+
 ## Backup and upgrades
 
 Stop the container and any other containers writing to the same data. Use the container menu to back up its writable filesystem, configuration and mounted data. Select Restore on the Containers page and enter a new name. The restored container starts in the stopped state with separate copies of its data. Keep the unencrypted archive private.
@@ -52,15 +56,15 @@ Stop the container and any other containers writing to the same data. Use the co
 
 **The listener, automatic startup and all tool permissions start disabled.** Authentication defaults to no password. Keep `http://127.0.0.1:9108/mcp` for clients on the phone. Configure a token and select the required tools before starting the service. LAN mode uses plaintext HTTP. In passwordless mode, reachable clients may invoke granted tools.
 
-Under **Settings → MCP → Tool permissions**, 10 groups contain 54 permissions for 56 tools. Container creation, creation status and cancellation share one permission. Clear search to apply a preset globally or to a single group.
+Under **Settings → MCP → Tool permissions**, version 0.0.3 has 56 permissions for 58 tools in 10 groups. New container backup and restore grants default to off even after upgrading a previously fully enabled installation. Container creation, creation status and cancellation share one permission. Clear search to apply a preset globally or to a single group.
 
 | Global preset | Tools granted |
 | --- | --- |
 | Disable all | None |
-| Allow reads only | 22 read tools, all 34 write tools disabled |
-| Allow all | All 56 tools, including command execution and file writes |
+| Allow reads only | 23 read tools including full container backup, all 35 write tools disabled |
+| Allow all | All 58 tools, including command execution and file writes |
 
-Read tools can expose sensitive information. Permission changes interrupt in-flight requests and initiate cleanup of MCP-created terminals. Committed writes cannot be undone. A manual start leaves the separate start-on-open preference unchanged. A manual stop or revocation clears it. [Client setup and complete tool reference](docs/MCP.md)
+Container backups include the writable root filesystem, configuration and mounted data. Archives are unencrypted. The app displays progress by stage and MCP clients can poll `transfer_status`. Read tools can expose sensitive information. Permission changes interrupt in-flight requests and initiate cleanup of MCP-created terminals. Committed writes cannot be undone. A manual start leaves the separate start-on-open preference unchanged. A manual stop or revocation clears it. [Client setup and complete tool reference](docs/MCP.md)
 
 ## Build from source
 

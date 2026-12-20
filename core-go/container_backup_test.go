@@ -25,7 +25,7 @@ func TestContainerBackupIncludesMountedData(t *testing.T) {
 	if e := os.WriteFile(d+"/ns", []byte(m), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if e := containerBackup(d+"/ns", d+"/out"); e != nil {
+	if e := containerBackup(d+"/ns", d+"/out", io.Discard); e != nil {
 		t.Fatal(e)
 	}
 	f, e := os.Open(d + "/out")

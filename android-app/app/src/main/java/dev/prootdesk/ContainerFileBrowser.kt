@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,13 +84,6 @@ internal object ContainerFileUiInput {
     fun parent(path: String): String = path.substringBeforeLast('/', "").ifBlank { "/" }
 }
 internal data class BrowserImport(val path: String, val overwrite: Boolean) : java.io.Serializable
-internal class FileEditDraft(val session: String) {
-    val original = mutableStateOf<FileReadResult?>(null)
-    val text = mutableStateOf("")
-    fun dirty() = original.value?.let { !it.truncated && it.text != null && it.text != text.value } == true
-}
-private data class BrowserWrite(val path: String, val bytes: ByteArray, val hash: String)
-
 /** All guest paths and mutations go through Engine; never resolves a host File in the UI. */
 @Composable
 fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: () -> Unit, onError: (String) -> Unit,
@@ -98,14 +93,11 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
     val drafts = rememberUiDrafts()
     val scope = rememberCoroutineScope()
     val execute: (suspend () -> Unit) -> Unit = runOperation ?: { op -> scope.launch { op() }; Unit }
-    var directory by rememberSaveable(container.id) { mutableStateOf(runCatching { ContainerFileUiInput.path(initialDirectory) }.getOrDefault("/")) }
+    var directory by rememberSaveable(container.id) { mutableStateOf(runCatching { ContainerNamespace.guestPath(initialDirectory) }.getOrDefault("/")) }
     var address by remember(container.id) { mutableStateOf(directory) }
-    var listing by remember(container.id, directory) { mutableStateOf<ContainerFileListing?>(null) }
-    var revision by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(false) }
-    var loadingMore by remember(container.id, directory) { mutableStateOf(false) }
-    var working by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val folderView = remember(engine, container.id, directory) { BrowserDirectory(directory) }
+    val listState = key(container.id, directory) { rememberLazyListState() }
+    var mutating by remember(container.id) { mutableStateOf(false) }
     var newPath by remember { mutableStateOf("") }
     var newDirectory by remember { mutableStateOf(false) }
     var overwriteImport by remember { mutableStateOf(false) }
@@ -117,62 +109,66 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
     var pickedUri by rememberSaveable(container.id) { mutableStateOf<Uri?>(null) }
     var exportPath by rememberSaveable(container.id) { mutableStateOf<String?>(null) }
     var selectedFile by rememberSaveable(container.id) { mutableStateOf<String?>(null) }
-    var readLoading by remember { mutableStateOf(false) }
+    var readLoading by remember(container.id, selectedFile) { mutableStateOf(false) }
     var readRevision by remember { mutableIntStateOf(0) }
     val session = rememberSaveable(container.id, selectedFile) { java.util.UUID.randomUUID().toString() }
     val draft = remember(session) {
         drafts.file?.takeIf { it.session == session } ?: FileEditDraft(session).also { drafts.file = it }
     }
     var wasEditing by rememberSaveable(session) { mutableStateOf(false) }
-    var readResult by draft.original
+    val working = mutating || draft.saving
+    var error by remember(container.id, directory, selectedFile) { mutableStateOf<String?>(null) }
+    val readResult by draft.original
     var fileText by draft.text
     var discard by remember { mutableStateOf(false) }
-    var pendingWrite by remember { mutableStateOf<BrowserWrite?>(null) }
+    var pendingWrite by remember(session) { mutableStateOf<BrowserWrite?>(null) }
     var deleting by remember { mutableStateOf<ContainerFileEntry?>(null) }
     var recursiveDelete by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<ContainerFileEntry?>(null) }
     var renameTarget by remember { mutableStateOf("") }
     fun invalid(e: IllegalArgumentException) { error = context.getString(fileErrorHint(e)) }
     fun navigate(path: String) {
+        if (mutating) return
         try {
-            val next = ContainerFileUiInput.path(path)
-            if (next != directory) { listing = null; rowMenu = null }
+            // An entry may legitimately end in a space. Only trim user-entered paths.
+            val next = ContainerNamespace.guestPath(path)
+            rowMenu = null
+            if (next == directory) folderView.refresh()
             directory = next; address = directory; selectedFile = null; error = null
         }
         catch (e: IllegalArgumentException) { invalid(e) }
     }
     fun perform(operation: suspend () -> Unit, onSuccess: () -> Unit = {}) {
         if (working) return
-        working = true; error = null
+        mutating = true; error = null
         execute {
-            try { withContext(Dispatchers.IO) { operation() }; revision++; onSuccess() }
+            try { withContext(Dispatchers.IO) { operation() }; folderView.refresh(); onSuccess() }
             catch (e: Exception) {
                 if (e is CancellationException) throw e
-                withContext(Dispatchers.IO) { engine.clientEvent("容器文件操作失败：${e.javaClass.simpleName}", true) }
+                operationFailure(e, "容器文件操作失败") { engine.clientEvent(it, true) }
                 val message = context.getString(fileErrorHint(e))
                 error = message; onError(message)
-            } finally { working = false }
+            } finally { mutating = false }
         }
     }
-    LaunchedEffect(engine, container.id, directory, revision) {
-        loading = true
-        try {
-            listing = withContext(Dispatchers.IO) { engine.listContainerFiles(container.id, directory, 0, 100) }
-            onDirectoryOpened(directory)
-        }
-        catch (e: Exception) { if (e is CancellationException) throw e; error = context.getString(fileErrorHint(e)); listing = null }
-        finally { loading = false }
+    suspend fun page(path: String, offset: Int) = withContext(Dispatchers.IO) {
+        engine.listContainerFiles(container.id, path, offset, FILE_LIST_DEFAULT_LIMIT)
     }
-    LaunchedEffect(engine, selectedFile, readRevision) {
+    LaunchedEffect(folderView, folderView.revision) {
+        if (folderView.load(fetch = ::page)) onDirectoryOpened(folderView.path)
+    }
+    LaunchedEffect(engine, session, readRevision) {
         val path = selectedFile ?: return@LaunchedEffect
         if (readResult != null) return@LaunchedEffect
-        if (wasEditing) error = context.getString(R.string.ui_draft_lost)
+        if (wasEditing) {
+            error = context.getString(R.string.ui_draft_lost)
+            wasEditing = false
+        }
         readLoading = true
         try {
-            val result = withContext(Dispatchers.IO) { engine.readContainerFile(container.id, path, 262144) }
-            readResult = result; fileText = result.text.orEmpty(); wasEditing = true
-        } catch (e: Exception) { if (e is CancellationException) throw e; error = context.getString(fileErrorHint(e)) }
-        finally { readLoading = false }
+            draft.read { withContext(Dispatchers.IO) { engine.readContainerFile(container.id, path, 262144) } }
+            wasEditing = draft.original.value != null
+        } finally { readLoading = false }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         when {
@@ -196,31 +192,32 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
         if (file != null) selectedFile = null else onDismiss()
     }
     val leave: () -> Unit = {
-        if (!working || file == null) {
+        if (!draft.saving && (!mutating || file == null)) {
             if (file != null && draft.dirty()) discard = true else dismiss()
         }
     }
     if (discard) DiscardChangesDialog(dismiss) { discard = false }
     BackHandler(onBack = leave)
     val colors = Ds.colors
+    val canCreate = !working && folderView.listing != null && folderView.failure == null
     val listActions: (@Composable ColumnScope.() -> Unit)? = if (file != null) null else { {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DsButton("新建", { newPath = ""; newDirectory = false; creating = true }, Modifier.weight(1f), kind = ButtonKind.Tonal, icon = DsIcons.Plus, enabled = !working)
-            DsButton("导入文件", { newPath = ""; overwriteImport = false; importing = true }, Modifier.weight(1f), kind = ButtonKind.Outline, icon = DsIcons.Import, enabled = !working)
+            DsButton("新建", { newPath = ""; newDirectory = false; creating = true }, Modifier.weight(1f), kind = ButtonKind.Tonal, icon = DsIcons.Plus, enabled = canCreate)
+            DsButton("导入文件", { newPath = ""; overwriteImport = false; importing = true }, Modifier.weight(1f), kind = ButtonKind.Outline, icon = DsIcons.Import, enabled = canCreate)
         }
     } }
     FullScreenPage(
         title = file?.substringAfterLast('/') ?: "文件", subtitle = if (file != null) file else container.name,
         onBack = leave, backDescription = if (file != null) "返回目录列表" else "关闭文件管理",
-        progress = loading || loadingMore || working || readLoading,
+        progress = working || readLoading || (file == null && (folderView.loading || folderView.loadingMore)),
         actions = {
             if (file == null) {
-                DsIconButton(DsIcons.CornerDownLeft, "跳转到路径", { address = directory; jumping = true })
-                DsIconButton(DsIcons.RefreshCw, "刷新目录", { error = null; revision++ })
+                DsIconButton(DsIcons.CornerDownLeft, "跳转到路径", { address = directory; jumping = true }, enabled = !working)
+                DsIconButton(DsIcons.RefreshCw, context.getString(R.string.files_refresh), { error = null; folderView.refresh() }, enabled = !working && !folderView.loading)
             } else {
                 val result = readResult
-                if (result != null && result.text != null && !result.truncated) DsButton("保存", {
-                    pendingWrite = BrowserWrite(file, fileText.toByteArray(Charsets.UTF_8), result.sha256)
+                if (result != null && result.text != null && !result.truncated) DsButton(context.getString(if (draft.failure == null) R.string.files_save else R.string.files_retry_save), {
+                    pendingWrite = draft.request(file)
                 }, Modifier.padding(end = 8.dp), icon = DsIcons.Save, enabled = !working && fileText != result.text, compact = true)
             }
         },
@@ -230,6 +227,9 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
         if (file != null) {
             val result = readResult
             Column(Modifier.fillMaxSize().padding(Ds.gutter), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                draft.failure?.let { reason ->
+                    Callout(context.getString(reason), title = if (result != null) context.getString(R.string.files_draft_kept) else null, tone = Tone.Danger)
+                }
                 if (result != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Tag(displayBytes(result.size), mono = true)
@@ -247,16 +247,26 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
                         }
                         if (result.truncated) Callout("截断预览禁止写回，避免丢失剩余内容。", tone = Tone.Warn)
                     }
+                } else if (!readLoading && draft.failure != null) {
+                    DsButton(context.getString(R.string.files_retry_read), { error = null; readRevision++ },
+                        kind = ButtonKind.Outline, icon = DsIcons.RefreshCw, enabled = !working)
                 }
             }
         } else {
             PathBar(directory, onNavigate = { navigate(it) })
             Hairline()
-            val visible = listing?.takeIf { it.path == directory }
+            folderView.failure?.let { reason ->
+                Callout(context.getString(reason), Modifier.padding(horizontal = Ds.gutter, vertical = 8.dp), tone = Tone.Danger)
+            }
+            val visible = folderView.listing
             val entries = visible?.entries.orEmpty()
             val skipped = visible?.skippedNonUtf8 ?: 0
-            if (!loading && visible != null && entries.isEmpty() && skipped == 0) EmptyState(DsIcons.FolderOpen, "空目录", "可以在这里新建文件、目录，或从手机导入一个文件。")
-            else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
+            if (!folderView.loading && visible == null && folderView.failure != null) {
+                DsButton(context.getString(R.string.files_retry_directory), { error = null; folderView.refresh() },
+                    Modifier.fillMaxWidth().padding(horizontal = Ds.gutter, vertical = 12.dp),
+                    kind = ButtonKind.Outline, icon = DsIcons.RefreshCw, enabled = !working)
+            } else if (!folderView.loading && visible != null && entries.isEmpty() && skipped == 0) EmptyState(DsIcons.FolderOpen, "空目录", "可以在这里新建文件、目录，或从手机导入一个文件。")
+            else LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(vertical = 4.dp)) {
                 if (skipped > 0) item(key = "skippedNonUtf8") {
                     Callout(context.getString(R.string.ui_skipped_non_utf8, skipped), Modifier.padding(horizontal = Ds.gutter), tone = Tone.Warn)
                 }
@@ -267,7 +277,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
                     val isDirectory = entry.kind == "directory"; val isFile = entry.kind == "file"
                     val open: (() -> Unit)? = when { isDirectory -> ({ navigate(entry.path) }); isFile -> ({ selectedFile = entry.path; error = null }); else -> null }
                     Row(
-                        Modifier.fillMaxWidth().then(if (open != null) Modifier.clickable(role = Role.Button, onClickLabel = if (isDirectory) "进入目录" else "查看或编辑", onClick = open) else Modifier)
+                        Modifier.fillMaxWidth().then(if (open != null) Modifier.clickable(enabled = !working, role = Role.Button, onClickLabel = if (isDirectory) "进入目录" else "查看或编辑", onClick = open) else Modifier)
                             .heightIn(min = 60.dp).padding(start = Ds.gutter, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -281,7 +291,7 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
                         }
                         if (entry.mounted) Tag("挂载来源", tone = Tone.Accent, icon = DsIcons.Link2)
                         Box {
-                            DsIconButton(DsIcons.EllipsisVertical, "${entry.name} 的更多操作", { rowMenu = entry.path })
+                            DsIconButton(DsIcons.EllipsisVertical, "${entry.name} 的更多操作", { rowMenu = entry.path }, enabled = !working)
                             DropdownMenu(expanded = rowMenu == entry.path, onDismissRequest = { rowMenu = null }) {
                                 if (isDirectory) DsMenuItem("进入", { rowMenu = null; navigate(entry.path) }, icon = DsIcons.FolderOpen)
                                 if (isFile) {
@@ -301,21 +311,19 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
                     }
                     Hairline(Modifier.padding(start = 50.dp))
                 }
-                visible?.nextOffset?.let { offset -> item(key = "more") {
-                    DsButton("加载更多 · 已显示 ${listing?.entries?.size ?: 0}/${listing?.total ?: 0}", {
-                        val snapshot = listing?.takeIf { it.path == directory } ?: return@DsButton
-                        val requestedDirectory = directory; val requestedRevision = revision
-                        loadingMore = true
-                        scope.launch {
-                            try {
-                                val more = withContext(Dispatchers.IO) { engine.listContainerFiles(container.id, requestedDirectory, offset, 100) }
-                                if (directory == requestedDirectory && revision == requestedRevision && listing === snapshot)
-                                    listing = snapshot.appendPage(more)
-                            } catch (e: Exception) { if (e is CancellationException) throw e; error = context.getString(fileErrorHint(e)) }
-                            finally { loadingMore = false }
-                        }
-                    }, Modifier.fillMaxWidth().padding(horizontal = Ds.gutter, vertical = 8.dp), kind = ButtonKind.Ghost, enabled = !loading && !loadingMore)
-                } }
+                if (visible?.nextOffset != null) item(key = "more") {
+                    val changed = folderView.failure == R.string.files_changed
+                    val label = when {
+                        changed -> context.getString(R.string.files_refresh)
+                        folderView.failure != null -> context.getString(R.string.files_retry_more)
+                        else -> context.getString(R.string.files_load_more, entries.size, visible.total)
+                    }
+                    DsButton(label, {
+                        if (changed) folderView.refresh()
+                        else scope.launch { folderView.load(more = true, fetch = ::page) }
+                    }, Modifier.fillMaxWidth().padding(horizontal = Ds.gutter, vertical = 8.dp),
+                        kind = ButtonKind.Ghost, enabled = !working && !folderView.loading && !folderView.loadingMore)
+                }
             }
         }
     }
@@ -351,12 +359,27 @@ fun ContainerFileBrowser(engine: Engine, container: ContainerRecord, onDismiss: 
         Hint("通过系统文件选择器（SAF）读取，不请求存储权限。选好文件后还会再确认一次。")
     }
     pendingWrite?.let { request ->
-        ConfirmDialog(title = "覆盖文件内容？", subtitle = request.path,
-            text = "保存 UTF-8 修改，将校验读取时的完整 SHA256；并发变化会拒绝写入。挂载文件可能与其他容器共享。服务需要自行 reload，不自动重启。",
-            confirmLabel = "确认覆盖", busy = working,
-            onConfirm = { pendingWrite = null; perform({ engine.writeContainerFile(container.id, request.path, request.bytes, true, request.hash) }, {
-                pendingWrite = null; if (selectedFile == request.path) { readResult = null; wasEditing = false; readRevision++ }
-            }) }, onDismiss = { pendingWrite = null })
+        ConfirmDialog(title = context.getString(R.string.files_save_title), subtitle = request.path,
+            text = context.getString(R.string.files_save_warning),
+            confirmLabel = context.getString(R.string.files_save_confirm), busy = working,
+            onConfirm = {
+                pendingWrite = null
+                error = null
+                execute {
+                    val saved = draft.save(request, onFailure = { failure ->
+                        operationFailure(failure, "容器文件保存失败") { engine.clientEvent(it, true) }
+                    }) { write ->
+                        withContext(Dispatchers.IO) {
+                            engine.writeContainerFile(container.id, write.path, write.text.toByteArray(Charsets.UTF_8), true, write.hash)
+                        }
+                    }
+                    if (saved) {
+                        folderView.refresh()
+                        wasEditing = false
+                        readRevision++
+                    }
+                }
+            }, onDismiss = { pendingWrite = null })
     }
     pendingImport?.takeIf { pickedUri != null }?.let { request ->
         ConfirmDialog(title = if (request.overwrite) "覆盖导入文件？" else "创建并导入文件？", subtitle = request.path,

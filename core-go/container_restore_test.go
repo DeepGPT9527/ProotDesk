@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,12 +34,19 @@ func TestContainerRestoreIndependentRoundTrip(t *testing.T) {
 	if err := os.Symlink("/bin/sh", d+"/rootfs/shell"); err != nil {
 		t.Fatal(err)
 	}
-	if err := containerBackup(d+"/manifest", d+"/archive"); err != nil {
+	var pack, unpack bytes.Buffer
+	if err := containerBackup(d+"/manifest", d+"/archive", &pack); err != nil {
 		t.Fatal(err)
 	}
-	if err := containerRestore(d+"/archive", d+"/new"); err != nil {
+	info, err := os.Stat(d + "/archive")
+	if err != nil {
 		t.Fatal(err)
 	}
+	checkBackupProgress(t, pack.Bytes(), "pack", 0, info.Size())
+	if err := containerRestore(d+"/archive", d+"/new", &unpack); err != nil {
+		t.Fatal(err)
+	}
+	checkBackupProgress(t, unpack.Bytes(), "unpack", info.Size(), info.Size())
 	for name, source := range map[string]string{"rootfs/bin/sh": "rootfs/bin/sh", "meta.json": "meta.json", "config.json": "config.json", "mounts/0/data": "volume/data", "mounts/1": "single"} {
 		b, e := os.ReadFile(d + "/new/" + name)
 		if e != nil || string(b) != files[source] {
@@ -51,7 +59,7 @@ func TestContainerRestoreIndependentRoundTrip(t *testing.T) {
 	if st, e := os.Stat(d + "/new/rootfs/bin/sh"); e != nil || st.Mode().Perm() != 0700 {
 		t.Fatal("mode", e)
 	}
-	if err := containerRestore(d+"/archive", d+"/new"); err == nil {
+	if err := containerRestore(d+"/archive", d+"/new", io.Discard); err == nil {
 		t.Fatal("overwrote existing destination")
 	}
 	if err := os.WriteFile(d+"/new/mounts/0/data", []byte("changed"), 0600); err != nil {
@@ -111,9 +119,13 @@ func TestContainerRestoreRejectsMalformedArchives(t *testing.T) {
 			if e := os.WriteFile(d+"/archive", data, 0600); e != nil {
 				t.Fatal(e)
 			}
-			if e := containerRestore(d+"/archive", d+"/new"); e == nil {
+			var output bytes.Buffer
+			if e := containerRestore(d+"/archive", d+"/new", &output); e == nil {
 				t.Fatal("invalid archive accepted")
 			}
+			// These tiny archives fit in one buffered read, but even a full
+			// read must not report 100% before CRC and metadata checks pass.
+			checkBackupProgress(t, output.Bytes(), "unpack", int64(len(data)), 0)
 			files, e := filepath.Glob(d + "/*")
 			if e != nil || len(files) != 1 || files[0] != d+"/archive" {
 				t.Fatal("unexpected residue", files, e)

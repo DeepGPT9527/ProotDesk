@@ -54,6 +54,7 @@ class EngineTerminalTest {
                 consumed = available.size
                 frames.forEach { line ->
                     val frame = JSONObject(line)
+                    if (frame.getString("type") == "close") onCloseFrame?.invoke()
                     if (frame.getString("type") == "input") {
                         inputFlushed.countDown()
                         val id = frame.getLong("requestId")
@@ -83,15 +84,22 @@ class EngineTerminalTest {
         fun malformed() { producer!!.write("not-json\n".toByteArray()); producer.flush() }
         fun finish(exit: Int) { code = exit; done.countDown(); runCatching { producer?.close() } }
         val readerPaused = CountDownLatch(1)
+        val pipeClosed = CountDownLatch(1)
+        @Volatile var onCloseFrame: (() -> Unit)? = null
         val resumeReader = CountDownLatch(1)
         var pauseReader = false
         private val gatedInput by lazy {
             object : FilterInputStream(input!!) {
                 private var reads = 0
+                override fun close() {
+                    pipeClosed.countDown()
+                    super.close()
+                }
                 override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
                     if (++reads == 2) {
                         readerPaused.countDown()
                         check(resumeReader.await(5, TimeUnit.SECONDS))
+                        if (pipeClosed.count == 0L) throw IOException("read interrupted by close() on another thread")
                     }
                     return super.read(bytes, offset, length)
                 }
@@ -205,6 +213,74 @@ class EngineTerminalTest {
         val another = engine.create(engine.images.value.single().id, "shutdown"); engine.start(another); val e = engine.openTerminal(another)
         engine.shutdown(); assertTrue(engine.readTerminalOutput(e).closed); assertEquals(0, engine.activityCount())
     }
+    @Test(timeout = 5000) fun requestedCloseDrainsFinalOutputBeforeClosingThePipe() = runBlocking {
+        pauseAfterReady = true
+        engine.start(id)
+        val session = engine.openTerminal(id)
+        val terminal = terminals.single()
+        assertTrue(terminal.readerPaused.await(1, TimeUnit.SECONDS))
+        terminal.onCloseFrame = {
+            terminal.event("output", "last bytes")
+            terminal.event("exit", exit = 0)
+            terminal.finish(0)
+        }
+        val closing = async(Dispatchers.IO) { engine.closeTerminal(session) }
+        try {
+            withTimeout(1000) { engine.terminalSessions.first { it.single().state == "CLOSING" } }
+            // Give cleanup a chance to close the pipe while the reader is still scheduled.
+            terminal.pipeClosed.await(50, TimeUnit.MILLISECONDS)
+        } finally { terminal.resumeReader.countDown() }
+        closing.await()
+        val row = engine.terminalSessions.value.single()
+        assertEquals(row.error, "CLOSED", row.state)
+        assertNull(row.error)
+        assertEquals(0, row.exitCode)
+        val output = engine.readTerminalOutput(session)
+        assertTrue(output.closed)
+        assertEquals("last bytes", String(Base64.getDecoder().decode(output.dataBase64)))
+        assertEquals(0, engine.execProcessCount())
+        assertTrue(mains.single().isAlive)
+    }
+
+    @Test(timeout = 5000) fun containerStopDrainsTerminalOutputWithoutInterruptingTheReader() = runBlocking {
+        pauseAfterReady = true
+        engine.start(id)
+        val session = engine.openTerminal(id)
+        val terminal = terminals.single()
+        assertTrue(terminal.readerPaused.await(1, TimeUnit.SECONDS))
+        terminal.event("output", "before stop")
+        val stopping = async(Dispatchers.IO) { engine.stop(id) }
+        try {
+            withTimeout(1000) { engine.terminalSessions.first { it.single().state == "CLOSING" } }
+            terminal.pipeClosed.await(50, TimeUnit.MILLISECONDS)
+        } finally { terminal.resumeReader.countDown() }
+        stopping.await()
+        val row = engine.terminalSessions.value.single()
+        assertEquals(row.error, "CLOSED", row.state)
+        assertEquals(143, row.exitCode)
+        assertEquals("before stop", String(Base64.getDecoder().decode(engine.readTerminalOutput(session).dataBase64)))
+        assertEquals(0, engine.execProcessCount())
+        assertEquals(Status.STOPPED, engine.containers.value.single().state)
+    }
+
+    @Test(timeout = 5000) fun requestedCloseStillReportsProtocolFailureWithZeroExitCode() = runBlocking {
+        engine.start(id)
+        val session = engine.openTerminal(id)
+        val terminal = terminals.single()
+        terminal.onCloseFrame = {
+            terminal.event("error", message = "PTY cleanup failed")
+            terminal.event("exit", exit = 0)
+            terminal.finish(0)
+        }
+        engine.closeTerminal(session)
+        val row = engine.terminalSessions.value.single()
+        assertEquals("ERROR", row.state)
+        assertEquals("PTY cleanup failed", row.error)
+        assertEquals(0, row.exitCode)
+        assertTrue(engine.readTerminalOutput(session).closed)
+        assertEquals(0, engine.execProcessCount())
+    }
+
     @Test(timeout = 10000) fun naturalTerminalExitKeepsMainAliveAndPreservesBufferedOutputAndExitCode() = runBlocking {
         pauseAfterReady = true
         engine.start(id); val session = engine.openTerminal(id); val terminal = terminals.single()

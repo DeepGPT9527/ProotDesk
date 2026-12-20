@@ -1,0 +1,14 @@
+{
+  "version": "0.0.3",
+  "versionCode": 21,
+  "localCandidateApkSha256": "ab9dea781874e94e4a7e0d50ff997fbb3ff90b22090814abd26c97e4bb9ae324",
+  "debuggable": false,
+  "goTopLevel": {"passed": 144, "failed": 0, "skipped": 2},
+  "terminalJs": {"passed": 31, "failed": 0, "skipped": 0},
+  "jvm": {
+    "suites": 72,
+    "passed": 1188,
+    "failed": 0,
+    "skipped": 0
+  }
+}

@@ -11,6 +11,8 @@
     <string name="tool_title_container_stop">停止容器</string>
     <string name="tool_title_container_restart">重启容器</string>
     <string name="tool_title_container_remove">删除容器</string>
+    <string name="tool_title_container_backup">备份容器和数据</string>
+    <string name="tool_title_container_restore">恢复容器和数据</string>
     <string name="tool_title_container_defaults">容器默认配置</string>
     <string name="tool_title_container_config_read">查看配置</string>
     <string name="tool_title_container_config_write">修改配置</string>

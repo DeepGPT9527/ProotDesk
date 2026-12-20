@@ -15,7 +15,7 @@ import dev.prootdesk.ui.Hint
 
 /** Pull task IDs are also the committed image-object IDs; a matching tag alone is insufficient. */
 internal fun completedPullImage(task: PullTask, images: List<ImageRecord>): ImageRecord? =
-    images.firstOrNull { it.id == task.id && it.reference == task.reference &&
+    images.singleOrNull { task.state == PullState.DONE && it.id == task.id && it.reference == task.reference &&
         (task.imageDigest == null || it.digest == task.imageDigest) }
 
 // Keep a selected object pinned while other pulls finish or the image inventory refreshes.
@@ -27,6 +27,7 @@ internal fun selectedCompletedImage(selectedId: String?, tasks: List<PullTask>, 
 @Composable
 internal fun PullCompletionPrompt(tasks: List<PullTask>, images: List<ImageRecord>,
     onLater: () -> Unit, onDisable: () -> Unit, onCreate: (ImageRecord) -> Unit) {
+    val repeated = tasks.groupingBy { it.reference }.eachCount()
     val available = tasks.mapNotNull { completedPullImage(it, images) }
     var selectedId by rememberSaveable { mutableStateOf(available.firstOrNull()?.id) }
     val selected = selectedCompletedImage(selectedId, tasks, images)
@@ -41,7 +42,10 @@ internal fun PullCompletionPrompt(tasks: List<PullTask>, images: List<ImageRecor
         else if (selected == null) Hint("请重新选择一个已就绪镜像。")
         tasks.forEach { task ->
             val image = completedPullImage(task, images)
-            DsButton(task.reference, { selectedId = task.id }, Modifier.fillMaxWidth(),
+            val label = if (repeated.getValue(task.reference) > 1) {
+                "${task.reference} · ${task.id.take(8)}"
+            } else task.reference
+            DsButton(label, { selectedId = task.id }, Modifier.fillMaxWidth(),
                 kind = if (selectedId == task.id) ButtonKind.Tonal else ButtonKind.Outline,
                 icon = if (selectedId == task.id) DsIcons.Check else DsIcons.Layers, enabled = image != null)
         }

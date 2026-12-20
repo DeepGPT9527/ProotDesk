@@ -33,6 +33,18 @@ class WorkspaceStoreTest {
   assertTrue(runCatching{store.existing("missing",MountKind.FILE)}.isFailure)
   assertFalse(File(store.root,"missing").exists())
  }
+ @Test fun deletedFileMappingRequiresRestoringTheExpectedType() {
+  val store = WorkspaceStore(temp.newFolder()) { error("unused") }
+  val file = store.createEmpty("shared/item", MountKind.FILE)
+  assertTrue(file.delete())
+  fun resolve() = store.existing("shared/item", MountKind.FILE)
+  assertTrue(runCatching { resolve() }.exceptionOrNull() is MappingSourceUnavailable)
+  assertTrue(file.mkdir())
+  assertTrue(runCatching { resolve() }.exceptionOrNull() is MappingSourceUnavailable)
+  assertTrue(file.delete())
+  file.writeText("restored")
+  assertEquals("restored", resolve().readText())
+ }
  @Test fun emptyFileInitializationPreservesKind() = runBlocking {
   val store=WorkspaceStore(temp.newFolder()){error("must not copy")}
   val (mount,created)=store.prepare(MountRequest("/app/data/123.json",copyInitial=false,sourceKind=MountSource.WORKSPACE,sourcePath="123.json",kind=MountKind.FILE),temp.newFolder())

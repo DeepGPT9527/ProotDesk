@@ -38,7 +38,7 @@ class LocalizedResourcesTest {
     }
 
     @Test fun simplifiedChineseMatchesDefaultKeysAndFormatArguments() {
-        for (name in listOf("terminal", "settings", "notification", "navigation_settings", "language", "home", "image_actions", "mcp_tools", "mcp_ui", "permission_controls", "page_help")) {
+        for (name in listOf("terminal", "settings", "notification", "navigation_settings", "language", "home", "image_actions", "mcp_tools", "mcp_ui", "permission_controls", "page_help", "mapping_repair", "container_transfers", "file_errors", "diagnostics", "ui_recovery", "container_usage")) {
             val defaults = templates(File(res, "values/$name.xml"))
             assertTrue(name, defaults.isNotEmpty())
             assertEquals(name, defaults, templates(File(res, "values-zh-rCN/$name.xml")))

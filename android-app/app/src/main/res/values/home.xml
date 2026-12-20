@@ -81,4 +81,10 @@
         <item quantity="one">Choose from %1$d local image to create a container.</item>
         <item quantity="other">Choose from %1$d local images to create a container.</item>
     </plurals>
+    <string name="home_archive_source">Confirm source</string>
+    <string name="home_archive_title">Imported from an archive?</string>
+    <string name="home_archive_warning">Only confirm if you imported this image from a Docker or OCI archive. This permanently switches metadata refresh to offline size checks. The digest, startup settings and containers stay unchanged. Cancel for registry pulls or if you are unsure.</string>
+    <string name="home_archive_confirm">Mark as imported</string>
+    <string name="home_archive_done">Image source saved and size refreshed.</string>
+    <string name="home_archive_changed">Image or source has changed. Check the image list again.</string>
 </resources>

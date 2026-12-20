@@ -71,4 +71,12 @@
     <plurals name="term_sessions">
         <item quantity="other">切换会话（%1$d）</item>
     </plurals>
+    <string name="term_ended">会话已结束。请切换会话或新建 Shell。</string>
+    <string name="term_container_stopped">会话已结束。请先启动容器，再新建 Shell。</string>
+    <string name="term_no_output">会话已结束，未产生输出。</string>
+    <string name="term_exit_code">退出码 %1$d。</string>
+    <string name="term_notice_composing">请先在输入法中完成选词，再发送。</string>
+    <string name="term_copy_draft">复制草稿</string>
+    <string name="term_copy_unconfirmed">复制未确认的输入</string>
+    <string name="term_copy_failed">剪贴板暂时不可用，请稍后再试。</string>
 </resources>

@@ -34,6 +34,12 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
     private fun validateId(id: String) { require(id.matches(Regex("[A-Za-z0-9-]{1,64}"))) { "无效数据卷 ID" } }
     private fun path(id: String): File { checkRoots(); validateId(id); return File(root, id) }
     private fun definition(id: String): File { checkRoots(); validateId(id); return File(definitions, "$id.json") }
+    internal fun restorePath(id: String): File = path(id)
+    internal fun labelRestoredVolume(id: String, name: String) {
+        val file = definition(id)
+        check(Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS))
+        atomicJson(file, JSONObject().put("id", id).put("name", name).put("createdAt", System.currentTimeMillis()))
+    }
     fun directory(id: String): File {
         val dir = path(id)
         require(Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) { "数据卷 $id 不存在；不会自动创建空卷替代它" }
@@ -68,7 +74,13 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
                 if (request.sourceKind == MountSource.WORKSPACE) {
                     val relative = MountRules.workspacePath(request.sourcePath)
                     val missing = !Files.exists(workspace.path(relative).toPath(), LinkOption.NOFOLLOW_LINKS)
-                    require(!missing || previous.none { it.sourceKind == MountSource.WORKSPACE && it.sourcePath == relative }) { "原映射来源已缺失，不创建空来源替代旧数据" }
+                    if (previous.any { it.sourceKind == MountSource.WORKSPACE && it.sourcePath == relative }) {
+                        // Even if another container unlinks it during this edit, never enter the create path.
+                        require(!missing) { "原映射来源已缺失，不创建空来源替代旧数据" }
+                        workspace.existing(relative, request.kind)
+                        result.add(VolumeMount("", target, MountSource.WORKSPACE, relative, request.kind))
+                        continue
+                    }
                     if (request.copyInitial && missing) {
                         require(previous.none { target == it.target || target.startsWith("${it.target}/") || it.target.startsWith("$target/") }) { "目标原来已挂载，请复用旧来源，不复制隐藏的 rootfs 数据" }
                     }

@@ -102,7 +102,7 @@ internal fun McpQuickControls(engine: Engine, onConfigure: () -> Unit, onError: 
                         try { withContext(Dispatchers.IO) { if (enabled) host.start() else host.stop() } }
                         catch (e: Exception) {
                             if (e is CancellationException) throw e
-                            onError(context.getString(R.string.mcp_toggle_failed))
+                            onError(context.getString(McpSetting.toggle(enabled).failure(e)))
                         }
                         finally { busy = false }
                     }
@@ -175,7 +175,7 @@ internal fun McpTopBarControl(engine: Engine, onSettings: () -> Unit, onError: (
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         failed = true
-                        onError(context.getString(R.string.mcp_toggle_failed))
+                        onError(context.getString(McpSetting.toggle(turnOn).failure(e)))
                     } finally {
                         failed = failed && (host.running.value != turnOn)
                         requestedState = null
@@ -201,11 +201,13 @@ internal fun McpTopBarControl(engine: Engine, onSettings: () -> Unit, onError: (
 fun McpSettings(engine: Engine, onError: (String) -> Unit) {
     val colors = Ds.colors
     val context = LocalContext.current
-    val hostResult = remember(context, engine) { runCatching { McpHost.get(context, engine) } }
+    var attempt by remember(context, engine) { mutableStateOf(0) }
+    val hostResult = remember(context, engine, attempt) { runCatching { McpHost.get(context, engine) } }
     val host = hostResult.getOrNull()
     if (host == null) {
         Panel(Modifier.padding(Ds.gutter)) {
             Callout(context.getString(R.string.mcp_settings_unavailable), tone = Tone.Danger)
+            DsButton(context.getString(R.string.mcp_reload), { attempt++ }, icon = DsIcons.RefreshCw)
         }
         return
     }
@@ -213,30 +215,21 @@ fun McpSettings(engine: Engine, onError: (String) -> Unit) {
     val running by host.running.collectAsState()
     val cleaning by host.cleaningUp.collectAsState()
     val scope = rememberCoroutineScope()
-    var port by remember(settings.port) { mutableStateOf(settings.port.toString()) }
-    var origins by remember(settings.origins) { mutableStateOf(settings.origins.joinToString("\n")) }
-    var preview by remember { mutableStateOf<McpPermissionPlan?>(null) }
+    val stopPending by host.stopPending.collectAsState()
+    val editor = remember(host) { McpSettingsEditor(settings) }
+    val busy = editor.busy
     var expanded by remember { mutableStateOf(emptySet<Int>()) }
     var feedback by remember { mutableStateOf<Int?>(null) }
     var confirmation by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<Int?>(null) }
     var toolQuery by remember { mutableStateOf("") }
     var editingToken by remember { mutableStateOf(false) }
-    var tokenDraft by remember { mutableStateOf("") }
-    fun perform(onSuccess: () -> Unit = {}, action: () -> Unit) {
-        if (busy) return
-        busy = true
-        scope.launch {
-            try { withContext(Dispatchers.IO) { action() }; onSuccess() }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
-                val message = context.getString(R.string.mcp_operation_failed)
-                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
-                onError(message)
-            }
-            finally { busy = false }
-        }
+    fun perform(setting: McpSetting, onSuccess: () -> Unit = {}, action: () -> Unit) {
+        editor.perform(scope, setting, onFailure = { resource ->
+            val message = context.getString(resource)
+            runCatching { android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show() }
+            onError(message)
+        }, onSuccess = onSuccess, save = action)
     }
     val allRows = remember(host) { permissionRows(host.tools) }
     val configuration = LocalConfiguration.current
@@ -251,13 +244,13 @@ fun McpSettings(engine: Engine, onError: (String) -> Unit) {
     val granted = host.tools.count { settings.permits(it.feature, it.operation) }
     fun showPermissionFeedback(message: Int) {
         feedback = message
-        android.widget.Toast.makeText(context, context.getString(message), android.widget.Toast.LENGTH_SHORT).show()
+        runCatching { android.widget.Toast.makeText(context, context.getString(message), android.widget.Toast.LENGTH_SHORT).show() }
     }
     fun propose(label: String, rows: List<McpPermissionRow>, mode: McpPermission) {
         if (busy) return
         val plan = McpPermissionPlan(settings, label, rows, mode)
         if (plan.changes.isEmpty()) showPermissionFeedback(R.string.permission_unchanged)
-        else { feedback = null; preview = plan }
+        else { feedback = null; editor.clearError(); editor.preview = plan }
     }
     val available = host.tools.count { McpUiState.available(settings, it, running, cleaning) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Ds.gutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -277,17 +270,25 @@ fun McpSettings(engine: Engine, onError: (String) -> Unit) {
                         } catch (_: RuntimeException) {
                             R.string.mcp_copy_address_failed
                         }
-                        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                        runCatching { android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show() }
                     })
                     HelpButton(context.getString(R.string.mcp_service), context.getString(R.string.mcp_service_hint))
                 }
                 ProgressLine(busy)
-                SwitchRow(context.getString(R.string.mcp_service), running, { enabled -> perform { if (enabled) host.start() else host.stop() } },
+                SwitchRow(context.getString(R.string.mcp_service), running, { enabled -> perform(McpSetting.toggle(enabled)) { if (enabled) host.start() else host.stop() } },
                     summary = context.getString(R.string.mcp_listener_summary),
                     enabled = !busy && !cleaning && (running || settings.authMode != McpAuthMode.REVOKED))
                 SwitchRow(context.getString(R.string.mcp_auto_start), settings.autoStartOnOpen,
-                    { autoStart -> perform { host.access.setAutoStartOnOpen(autoStart) } },
+                    { autoStart -> perform(McpSetting.AUTO_START) { host.setAutoStartOnOpen(autoStart) } },
                     enabled = !busy && (settings.autoStartOnOpen || settings.authMode != McpAuthMode.REVOKED))
+                if (stopPending) {
+                    Callout(context.getString(R.string.mcp_stop_save_failed), tone = Tone.Danger)
+                    DsButton(context.getString(R.string.mcp_retry_stop), { perform(McpSetting.STOP) { host.stop() } },
+                        enabled = !busy && !cleaning, kind = ButtonKind.Outline, icon = DsIcons.RefreshCw)
+                }
+                editor.failureFor(McpSetting.START, McpSetting.AUTO_START)?.let {
+                    Callout(context.getString(it), tone = Tone.Danger)
+                }
                 if (settings.authMode == McpAuthMode.REVOKED) Hint(context.getString(R.string.mcp_revoked_hint), tone = Tone.Warn)
                 if (cleaning) Callout(context.getString(R.string.mcp_cleaning_hint), tone = Tone.Accent)
             }
@@ -303,18 +304,20 @@ fun McpSettings(engine: Engine, onError: (String) -> Unit) {
                     McpAuthMode.REVOKED -> context.getString(R.string.mcp_auth_revoked)
                 }, color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    DsButton(context.getString(R.string.mcp_token_edit), { tokenDraft = ""; editingToken = true }, kind = ButtonKind.Outline, icon = DsIcons.KeyRound, enabled = !busy)
+                    DsButton(context.getString(R.string.mcp_token_edit), { editor.clearError(); editor.tokenDraft = ""; editingToken = true }, kind = ButtonKind.Outline, icon = DsIcons.KeyRound, enabled = !busy)
                     if (settings.authMode == McpAuthMode.TOKEN) DsButton(context.getString(R.string.mcp_token_copy), {
-                        host.access.tokenForLocalCopy()?.let { token ->
+                        status = try {
+                            val token = checkNotNull(host.access.tokenForLocalCopy())
                             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(context.getString(R.string.mcp_clipboard_label), token).apply {
                                 if (android.os.Build.VERSION.SDK_INT >= 33) description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
                             })
-                            status = R.string.mcp_copied
-                        }
+                            R.string.mcp_copied
+                        } catch (_: RuntimeException) { R.string.mcp_copy_token_failed }
                     }, kind = ButtonKind.Tonal, icon = DsIcons.Copy, enabled = !busy)
                     DsButton(context.getString(R.string.mcp_revoke), { confirmation = "revoke" }, kind = ButtonKind.DangerGhost, icon = DsIcons.KeyRound, enabled = !busy)
                 }
-                status?.let { Callout(context.getString(it), tone = Tone.Ok) }
+                status?.let { Callout(context.getString(it), tone = if (it == R.string.mcp_copy_token_failed) Tone.Danger else Tone.Ok) }
+                editor.failureFor(McpSetting.REVOKE)?.let { Callout(context.getString(it), tone = Tone.Danger) }
                 if (settings.authMode == McpAuthMode.NONE) {
                     Hint(context.getString(if (settings.lan) R.string.permission_noauth_lan else R.string.permission_none), tone = Tone.Warn)
                 }
@@ -323,10 +326,11 @@ fun McpSettings(engine: Engine, onError: (String) -> Unit) {
         item(key = "listener") {
             Panel(spacing = 10.dp) {
                 HelpHeading(context.getString(R.string.mcp_listener_heading), context.getString(R.string.mcp_lan_warning))
-                DsField(port, { port = it }, label = context.getString(R.string.mcp_port), enabled = !busy, mono = true,
+                DsField(editor.port, { editor.port = it; editor.clearError() }, label = context.getString(R.string.mcp_port),
+                    error = editor.failureFor(McpSetting.LISTENER)?.let { context.getString(it) }, enabled = !busy, mono = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    DsButton(context.getString(R.string.mcp_local_only), { perform { host.access.configureListener(port.toInt(), false) } }, kind = ButtonKind.Tonal, icon = DsIcons.Lock, enabled = !busy)
+                    DsButton(context.getString(R.string.mcp_local_only), { perform(McpSetting.LISTENER) { host.access.configureListener(editor.port.toInt(), false) } }, kind = ButtonKind.Tonal, icon = DsIcons.Lock, enabled = !busy)
                     DsButton(context.getString(R.string.mcp_enable_lan), { confirmation = "lan" }, kind = ButtonKind.Outline, icon = DsIcons.Globe, enabled = !busy)
                 }
                 Hint(context.getString(R.string.permission_lan), tone = Tone.Warn)
@@ -335,7 +339,9 @@ fun McpSettings(engine: Engine, onError: (String) -> Unit) {
         item(key = "origins") {
             Panel(spacing = 10.dp) {
                 HelpHeading(context.getString(R.string.mcp_origins_heading), context.getString(R.string.mcp_origins_hint))
-                DsField(origins, { origins = it }, label = context.getString(R.string.mcp_origins_label), enabled = !busy, mono = true, singleLine = false, minLines = 1)
+                DsField(editor.origins, { editor.origins = it; editor.clearError() }, label = context.getString(R.string.mcp_origins_label),
+                    error = editor.failureFor(McpSetting.ORIGINS)?.let { context.getString(it) },
+                    enabled = !busy, mono = true, singleLine = false, minLines = 1)
                 DsButton(context.getString(R.string.mcp_origins_save), { confirmation = "origins" }, kind = ButtonKind.Tonal, icon = DsIcons.Save, enabled = !busy)
             }
         }
@@ -351,6 +357,7 @@ fun McpSettings(engine: Engine, onError: (String) -> Unit) {
                 }
                 Hint(context.getString(R.string.permission_counts, granted, host.tools.size, available))
                 Hint(context.getString(R.string.permission_risk), tone = Tone.Warn)
+                editor.failureFor(McpSetting.PERMISSIONS)?.let { Callout(context.getString(it), tone = Tone.Danger) }
                 feedback?.let { message -> Callout(context.getString(message),
                     tone = if (message == R.string.permission_failed) Tone.Danger else Tone.Accent,
                     onDismiss = { feedback = null }) }
@@ -401,10 +408,12 @@ fun McpSettings(engine: Engine, onError: (String) -> Unit) {
                     if (row.tools.size > 1) Hint(context.getString(R.string.permission_create_hint))
                     Segmented(options, permission, { next ->
                         if (next != permission) {
-                            if (next == McpPermission.READ_WRITE) propose(title, listOf(row), next)
+                            if (next == McpPermission.READ_WRITE ||
+                                (row.feature == McpFeature.CONTAINER_BACKUP && next == McpPermission.READ_ONLY)
+                            ) propose(title, listOf(row), next)
                             else {
                                 feedback = null
-                                perform { host.access.setPermission(row.feature, next) }
+                                perform(McpSetting.PERMISSIONS) { host.access.setPermission(row.feature, next) }
                             }
                         }
                     }, enabled = !busy, compact = true)
@@ -416,55 +425,55 @@ fun McpSettings(engine: Engine, onError: (String) -> Unit) {
         }
     }
     if (editingToken) {
-        val valid = McpAccessStore.isValidToken(tokenDraft)
+        val valid = McpAccessStore.isValidToken(editor.tokenDraft)
         DsDialog(title = context.getString(R.string.mcp_token_title), subtitle = context.getString(R.string.mcp_token_subtitle), onDismiss = {
-            if (!busy) { editingToken = false; tokenDraft = "" }
+            if (!busy) { editingToken = false; editor.tokenDraft = "" }
         }, buttons = {
-            DsButton(context.getString(R.string.mcp_cancel), { editingToken = false; tokenDraft = "" }, kind = ButtonKind.Ghost, enabled = !busy)
-            DsButton(if (tokenDraft.isEmpty()) context.getString(R.string.mcp_token_save_none) else context.getString(R.string.mcp_token_replace), {
-                val replacement = tokenDraft
-                perform(onSuccess = {
-                    tokenDraft = ""; editingToken = false
+            DsButton(context.getString(R.string.mcp_cancel), { editingToken = false; editor.tokenDraft = "" }, kind = ButtonKind.Ghost, enabled = !busy)
+            DsButton(if (editor.tokenDraft.isEmpty()) context.getString(R.string.mcp_token_save_none) else context.getString(R.string.mcp_token_replace), {
+                val replacement = editor.tokenDraft
+                perform(McpSetting.TOKEN, onSuccess = {
+                    editingToken = false
                     status = if (replacement.isEmpty()) R.string.mcp_saved_none else R.string.mcp_saved_token
                 }) { host.access.setToken(replacement) }
             }, icon = DsIcons.Save, enabled = !busy && valid)
         }) {
-            DsField(tokenDraft, { tokenDraft = it }, label = context.getString(R.string.mcp_token_field), enabled = !busy,
-                error = if (!valid) context.getString(R.string.mcp_token_invalid) else null,
+            DsField(editor.tokenDraft, { editor.tokenDraft = it; editor.clearError() }, label = context.getString(R.string.mcp_token_field), enabled = !busy,
+                error = if (!valid) context.getString(R.string.mcp_token_invalid) else editor.failureFor(McpSetting.TOKEN)?.let { context.getString(it) },
                 helper = context.getString(R.string.mcp_token_hint),
                 keyboardOptions = KeyboardOptions(autoCorrect = false, keyboardType = KeyboardType.Password),
                 visualTransformation = PasswordVisualTransformation())
-            DsButton(context.getString(R.string.mcp_token_generate), { tokenDraft = McpAccessStore.generateToken() }, kind = ButtonKind.Tonal, icon = DsIcons.RefreshCw, enabled = !busy)
+            DsButton(context.getString(R.string.mcp_token_generate), { editor.tokenDraft = McpAccessStore.generateToken() }, kind = ButtonKind.Tonal, icon = DsIcons.RefreshCw, enabled = !busy)
             Hint(context.getString(R.string.mcp_token_generate_hint))
         }
     }
-    preview?.let { plan ->
+    editor.preview?.let { plan ->
         val single = plan.rows.singleOrNull()
-        val mode = context.getString(if (single != null && plan.preset == McpPermission.READ_WRITE)
-            R.string.mcp_segment_rw else plan.preset.batchLabel())
+        val mode = context.getString(when {
+            single == null || plan.preset == McpPermission.OFF -> plan.preset.batchLabel()
+            plan.preset == McpPermission.READ_WRITE -> R.string.mcp_segment_rw
+            else -> R.string.mcp_segment_ro
+        })
         val detail = buildList {
             if (single != null) add(single.tools.joinToString("\n\n") { it.name + "\n" + context.getString(mcpToolDescriptionRes(it.name)) })
             add(context.getString(R.string.permission_delta, plan.total, plan.before, plan.after, plan.writes))
             if (single == null && plan.after > 0) add(context.getString(if (plan.writes > 0) R.string.permission_full_warning else R.string.permission_read_warning))
+            if (single == null && plan.changes[McpFeature.CONTAINER_BACKUP] == McpPermission.READ_ONLY) {
+                add(context.getString(R.string.mcp_tool_desc_container_backup))
+            }
             if (plan.after > 0 && plan.expected.authMode == McpAuthMode.NONE) {
                 add(context.getString(if (plan.expected.lan) R.string.permission_noauth_lan else R.string.permission_none))
             }
             add(context.getString(R.string.permission_interrupt))
+            editor.failureFor(McpSetting.PERMISSIONS)?.let { add(context.getString(it)) }
         }.joinToString("\n\n")
         ConfirmDialog(title = context.getString(R.string.permission_preview, plan.scope, mode), text = detail,
             confirmLabel = context.getString(R.string.permission_confirm), danger = plan.writes > 0, busy = busy,
-            onDismiss = { preview = null }, onConfirm = {
-                if (!busy) {
-                    busy = true
-                    scope.launch {
-                        try {
-                            val changed = withContext(Dispatchers.IO) { host.access.applyPermissions(plan.expected, plan.changes) }
-                            showPermissionFeedback(if (changed) R.string.permission_success else R.string.permission_unchanged)
-                        } catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { showPermissionFeedback(R.string.permission_failed) }
-                        finally { busy = false; preview = null }
-                    }
-                }
+            onDismiss = { if (!busy) editor.preview = null }, onConfirm = {
+                var changed = false
+                perform(McpSetting.PERMISSIONS, onSuccess = {
+                    showPermissionFeedback(if (changed) R.string.permission_success else R.string.permission_unchanged)
+                }) { changed = host.access.applyPermissions(plan.expected, plan.changes) }
             })
     }
     confirmation?.let { action ->
@@ -476,12 +485,12 @@ fun McpSettings(engine: Engine, onError: (String) -> Unit) {
         ConfirmDialog(title = context.getString(R.string.mcp_security_title), text = message, confirmLabel = context.getString(R.string.mcp_security_confirm), danger = action == "lan" || action == "revoke",
             onConfirm = {
                 confirmation = null
-                perform {
-                    when (action) {
-                        "lan" -> host.access.configureListener(port.toInt(), true)
-                        "origins" -> host.access.setBrowserOrigins(origins.lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet())
-                        else -> host.access.revokeToken()
+                when (action) {
+                    "lan" -> perform(McpSetting.LISTENER) { host.access.configureListener(editor.port.toInt(), true) }
+                    "origins" -> perform(McpSetting.ORIGINS) {
+                        host.access.setBrowserOrigins(editor.origins.lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet())
                     }
+                    else -> perform(McpSetting.REVOKE, onSuccess = { status = null }) { host.access.revokeToken() }
                 }
             }, onDismiss = { confirmation = null })
     }

@@ -10,7 +10,46 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-internal data class TerminalChannel(val inputQueue: TerminalInputQueue, val binding: TerminalBinding)
+/** Each PTY has its own FIFO. Waiting for one shell must not block another. */
+internal class TerminalChannel(
+    private val scope: CoroutineScope,
+    private val write: suspend (String, String) -> Unit,
+) {
+    val binding = TerminalBinding()
+    private val queues = mutableMapOf<String, TerminalInputQueue>()
+    private var closed = false
+
+    @Synchronized fun isIdle() = queues.values.all { it.isIdle() }
+
+    @Synchronized private fun queue(id: String, epoch: Long): TerminalInputQueue {
+        check(!closed) { "终端输入通道已关闭" }
+        binding.requireCurrent(id, epoch)
+        queues.entries.removeAll { (other, queue) ->
+            if (other != id && queue.isIdle()) { queue.close(); true } else false
+        }
+        return queues.getOrPut(id) {
+            check(queues.size < 32) { "终端输入通道繁忙，请稍后再试" }
+            val queue = TerminalInputQueue()
+            scope.launch {
+                queue.consumeBound { session, text, generation ->
+                    binding.requireCurrent(session, generation)
+                    write(session, text)
+                }
+            }
+            queue
+        }
+    }
+
+    suspend fun send(id: String, text: String, epoch: Long) {
+        queue(id, epoch).submit(id, text, epoch).await()
+    }
+
+    @Synchronized fun close() {
+        closed = true
+        queues.values.forEach { it.close() }
+        queues.clear()
+    }
+}
 
 internal fun preferredTerminalSession(rows: List<TerminalSessionRecord>, previous: String? = null): TerminalSessionRecord? {
     fun TerminalSessionRecord.live() = state == "OPENING" || state == "RUNNING"
@@ -46,20 +85,18 @@ internal class NativeTerminalUiState(private val engine: Engine) {
     @Synchronized fun channel(containerId: String): TerminalChannel {
         check(!closed) { "终端输入通道已关闭" }
         channels.entries.removeAll { (id, channel) ->
-            if (id != containerId && id !in engine.containers.value.map { it.id } && channel.inputQueue.isIdle()) {
-                channel.inputQueue.close(); true
+            if (id != containerId && id !in engine.containers.value.map { it.id } && channel.isIdle()) {
+                channel.close(); true
             } else false
         }
         channels[containerId]?.let { return it }
         if (channels.size >= 32) {
-            val idle = channels.entries.firstOrNull { it.value.inputQueue.isIdle() }
+            val idle = channels.entries.firstOrNull { it.value.isIdle() }
                 ?: error("终端输入通道繁忙，请稍后再打开新容器终端")
-            idle.value.inputQueue.close(); channels.remove(idle.key)
+            idle.value.close(); channels.remove(idle.key)
         }
-        val queue = TerminalInputQueue()
-        val binding = TerminalBinding()
-        scope.launch { queue.consumeBound { id, text, epoch -> binding.requireCurrent(id, epoch); engine.sendTerminalInput(id, text) } }
-        return TerminalChannel(queue, binding).also { channels[containerId] = it }
+        return TerminalChannel(scope) { id, text -> engine.sendTerminalInput(id, text) }
+            .also { channels[containerId] = it }
     }
     @Synchronized fun connection(id: String): NativeTerminalConnection {
         val valid = engine.terminalSessions.value
@@ -77,7 +114,7 @@ internal class NativeTerminalUiState(private val engine: Engine) {
     @Synchronized fun close() {
         if (closed) return
         closed = true
-        channels.values.forEach { it.inputQueue.close() }; scope.cancel(); connections.clear(); channels.clear(); drafts.engineClosing()
+        channels.values.forEach { it.close() }; scope.cancel(); connections.clear(); channels.clear(); drafts.engineClosing()
     }
 }
 
@@ -107,7 +144,7 @@ internal class TerminalBinding {
 }
 
 internal enum class TerminalNotice {
-    WAITING, ACCEPTED, UNKNOWN, UNKNOWN_EDITED, ENGINE_CLOSED, UNAVAILABLE, SINGLE_LINE, TOO_LONG,
+    WAITING, ACCEPTED, UNKNOWN, UNKNOWN_EDITED, ENGINE_CLOSED, UNAVAILABLE, COMPOSING, SINGLE_LINE, TOO_LONG,
     KEY_UNAVAILABLE, KEY_ACCEPTED, KEY_UNKNOWN,
 }
 
@@ -161,6 +198,7 @@ internal class TerminalDrafts {
         val delivery: Delivery = Delivery.IDLE,
         val notice: TerminalNotice? = null,
         val keyUncertain: Boolean = false,
+        val unconfirmed: String? = null,
     ) {
         val sending get() = delivery == Delivery.SENDING
     }
@@ -201,6 +239,7 @@ internal class TerminalDrafts {
         drafts[request.sessionId] = old.copy(
             text = if (!accepted && !edited) request.text else old.text,
             delivery = if (accepted) Delivery.ACCEPTED else Delivery.UNKNOWN,
+            unconfirmed = if (accepted) null else request.text,
             notice = when {
                 !accepted && edited -> TerminalNotice.UNKNOWN_EDITED
                 !accepted -> TerminalNotice.UNKNOWN
@@ -215,5 +254,8 @@ internal class TerminalDrafts {
         drafts[id] = draft.copy(notice = notice, keyUncertain = draft.keyUncertain || notice == TerminalNotice.KEY_UNKNOWN)
         changed()
     }
-    @Synchronized fun dismissNotice(id: String) { drafts[id] = get(id).copy(notice = null); changed() }
+    @Synchronized fun dismissNotice(id: String) {
+        drafts[id] = get(id).copy(notice = null)
+        changed()
+    }
 }

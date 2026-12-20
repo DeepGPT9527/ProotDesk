@@ -5,7 +5,8 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
-import java.util.UUID
+
+internal class RestoreNameConflict : IllegalArgumentException("容器名称已存在")
 
 /** Only launch settings are portable. Never adopt live IDs, exit state or upgrade links. */
 internal fun restoredSettings(meta: JSONObject, config: JSONObject, name: String, imageId: String): JSONObject {
@@ -39,8 +40,8 @@ internal fun restoredSettings(meta: JSONObject, config: JSONObject, name: String
 }
 
 /** Called with the volume lock. Move only fresh payloads, preserving aliases within this backup. */
-internal suspend fun VolumeStore.restorePayloads(
-    root: File, mounts: List<VolumeMount>, name: String, created: MutableList<String>,
+internal fun VolumeStore.restorePayloads(
+    root: File, mounts: List<VolumeMount>, name: String, created: MutableList<String>, transaction: RestoreTransaction,
 ): List<VolumeMount> {
     require(Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS) && root.list()?.size == mounts.size) {
         "备份挂载数量不匹配"
@@ -53,38 +54,38 @@ internal suspend fun VolumeStore.restorePayloads(
     val volumes = mutableMapOf<String, VolumeMount>()
     val paths = mutableMapOf<String, String>()
     val result = arrayOfNulls<VolumeMount>(mounts.size)
-    // Install the outermost mapping first so /dir and /dir/file still share one tree.
+    val sources = linkedMapOf<Int, VolumeMount>()
+    // Resolve aliases first so a single durable plan covers every move.
     for (index in mounts.indices.sortedBy { mounts[it].sourcePath.length }) {
         val old = mounts[index]
-        val payload = File(root, index.toString())
-        val restored = if (old.sourceKind == MountSource.VOLUME) {
-            volumes[old.sourceId]?.copy(target = old.target) ?: run {
-                val prepared = prepare(listOf(MountRequest(old.target, copyInitial = false)), root, name)
-                created.addAll(prepared.created)
-                val fresh = prepared.mounts.single()
-                val dest = directory(fresh.sourceId)
-                Files.delete(dest.toPath())
-                Files.move(payload.toPath(), dest.toPath(), StandardCopyOption.ATOMIC_MOVE)
-                volumes[old.sourceId] = fresh
-                fresh
-            }
+        result[index] = if (old.sourceKind == MountSource.VOLUME) {
+            volumes.getOrPut(old.sourceId) {
+                sources[index] = old
+                VolumeMount(transaction.source(index, false), old.target)
+            }.copy(target = old.target)
         } else {
             val path = old.sourcePath
             val parent = paths.keys.firstOrNull { it == "." || path == it || path.startsWith("$it/") }
             val relative = if (parent == null) {
-                val fresh = "restore-" + UUID.randomUUID()
-                Files.move(payload.toPath(), workspace.path(fresh).toPath())
-                created.add("workspace:$fresh")
-                paths[path] = fresh
-                fresh
+                sources[index] = old
+                transaction.source(index, true).substringAfter(':').also { paths[path] = it }
             } else {
                 val suffix = if (path == parent) "" else "/" + path.removePrefix("$parent/")
                 paths.getValue(parent) + suffix
             }
-            workspace.existing(relative, old.kind)
             old.copy(sourcePath = relative)
         }
-        result[index] = restored
     }
+    transaction.prepare(this, sources)
+    for ((index, old) in sources) {
+        val mapping = old.sourceKind == MountSource.WORKSPACE
+        val key = transaction.source(index, mapping)
+        val dest = if (mapping) workspace.path(key.substringAfter(':')) else restorePath(key)
+        check(Files.notExists(dest.toPath(), LinkOption.NOFOLLOW_LINKS))
+        Files.move(File(root, index.toString()).toPath(), dest.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        created.add(key)
+        if (!mapping) labelRestoredVolume(key, "$name:${old.target}")
+    }
+    result.requireNoNulls().forEach { source(it) }
     return result.requireNoNulls().toList()
 }

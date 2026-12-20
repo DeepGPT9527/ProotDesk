@@ -218,7 +218,7 @@ func TestMetadataRefreshFailuresKeepOldConfig(t *testing.T) {
 			if failure == "atomic-rename" {
 				commit = func(string, string) error { return os.ErrPermission }
 			}
-			e = refreshMetadata(context.Background(), dir, commit)
+			e = refreshMetadata(context.Background(), dir, "", commit)
 			if e == nil {
 				t.Fatal("failure accepted")
 			}
@@ -315,4 +315,71 @@ func TestMetadataRefreshRejectsConfigSymlink(t *testing.T) {
 		t.Fatal("symlink accepted")
 	}
 	assertBlob(t, outside, []byte("user bytes"))
+}
+
+func TestLegacyArchiveConfirmationIsOfflineAndAtomic(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	digest := "sha256:" + strings.Repeat("b", 64)
+	dir, original := legacyMetadataObject(t, srv.Listener.Addr().String()+"/library/demo:latest", digest)
+	path := filepath.Join(dir, "config.json")
+	for _, args := range [][]string{
+		{"--confirm-archive"}, {"--confirm-archive", ""}, {"--other", digest},
+		{"--confirm-archive", "sha256:" + strings.Repeat("c", 64)}, {"--confirm-archive", digest, "extra"},
+	} {
+		if err := metadataRefresh(dir, args...); err == nil {
+			t.Fatalf("accepted invalid confirmation %q", args)
+		}
+		assertBlob(t, path, original)
+	}
+	if err := refreshMetadata(context.Background(), dir, digest, func(string, string) error { return os.ErrPermission }); err == nil {
+		t.Fatal("rename failure not reported")
+	}
+	assertBlob(t, path, original)
+	if err := metadataRefresh(dir, "--confirm-archive", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := metadataRefresh(dir); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 0 {
+		t.Fatal("confirmed legacy archive refresh contacted a registry")
+	}
+	updated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got map[string]any
+	if err := json.Unmarshal(original, &want); err != nil {
+		t.Fatal(err)
+	}
+	want["importedArchive"] = true
+	want["rootfsBytes"] = float64(len("private rootfs content"))
+	if err := json.Unmarshal(updated, &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected changes to archive metadata: %v, %v", err, got)
+	}
+	assertMetadataRootUnchanged(t, dir)
+}
+
+func TestArchiveConfirmationRejectsExplicitOrigin(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("d", 64)
+	dir, _ := legacyMetadataObject(t, "example.org/library/imported:latest", digest)
+	path := filepath.Join(dir, "config.json")
+	for _, imported := range []bool{false, true} {
+		raw, err := json.Marshal(Config{Image: "example.org/library/imported:latest", Digest: digest, Platform: "linux/arm64", ImportedArchive: imported})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := metadataRefresh(dir, "--confirm-archive", digest); err == nil {
+			t.Fatalf("reclassified known origin %t", imported)
+		}
+		assertBlob(t, path, raw)
+	}
 }

@@ -47,6 +47,7 @@ fun VolumeSettings(engine: Engine, onError: (String) -> Unit) {
     var confirmId by remember(engine) { mutableStateOf<String?>(null) }
     var deleting by remember(engine) { mutableStateOf(false) }
     Callout("卷独立于容器：删除容器默认保留数据卷。仅无配置引用的卷可删除；删除卷会永久清除其数据。")
+    RestoreReviewPanel(engine, onError)
     CreationReview(engine, onError)
     if (auditFailed) Callout("暂时无法核实卷引用，已停用删除。请检查容器配置是否完整。")
     if (volumes.isEmpty() && !auditFailed) EmptyState(DsIcons.Database, "暂无数据卷", "在创建/编辑容器时添加挂载即可创建或复用卷。")

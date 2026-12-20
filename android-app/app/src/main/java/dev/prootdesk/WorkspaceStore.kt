@@ -5,6 +5,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.PosixFilePermissions
 
+internal class MappingSourceUnavailable(message: String) : IllegalArgumentException(message)
+
 data class WorkspaceEntry(val path: String, val kind: MountKind, val bytes: Long?)
 
 /** App-private mapping root. API callers serialize writes with Engine's volumeMutex. */
@@ -29,8 +31,10 @@ class WorkspaceStore(home: File, private val isTargetIdle: (File) -> Boolean = {
         components.forEachIndexed { index, name ->
             current = File(current, name)
             if (Files.exists(current.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                require(!Files.isSymbolicLink(current.toPath())) { "来源路径不能经过符号链接：$normalized" }
-                if (index < components.lastIndex) require(Files.isDirectory(current.toPath(), LinkOption.NOFOLLOW_LINKS)) { "来源父路径不是目录" }
+                if (Files.isSymbolicLink(current.toPath())) throw MappingSourceUnavailable("来源路径不能经过符号链接：$normalized")
+                if (index < components.lastIndex && !Files.isDirectory(current.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    throw MappingSourceUnavailable("来源父路径不是目录")
+                }
             }
         }
         return current
@@ -47,7 +51,7 @@ class WorkspaceStore(home: File, private val isTargetIdle: (File) -> Boolean = {
     fun existing(relative: String, kind: MountKind): File {
         val file = path(relative)
         val valid = if (kind == MountKind.FILE) Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) else Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS)
-        require(valid) { "映射来源不存在或类型不匹配：${MountRules.workspacePath(relative)}" }
+        if (!valid) throw MappingSourceUnavailable("映射来源不存在或类型不匹配：${MountRules.workspacePath(relative)}")
         return file
     }
     fun createEmpty(relative: String, kind: MountKind): File {

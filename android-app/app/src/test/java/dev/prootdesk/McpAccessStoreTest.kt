@@ -12,6 +12,32 @@ class McpAccessStoreTest {
     private fun settingsFile() = File(temp.newFolder(), "settings.json")
     private val custom = "local-fixture-token_0123456789"
 
+    @Test fun existingFullAccessLeavesBackupAndRestoreOffUntilGrantedSeparately() {
+        val file = settingsFile()
+        val oldGrants = JSONObject()
+        val backup = McpFeature.CONTAINER_BACKUP
+        val restore = McpFeature.CONTAINER_RESTORE
+        for (feature in McpFeature.entries) {
+            if (feature != backup && feature != restore) oldGrants.put(feature.name, "READ_WRITE")
+        }
+        file.writeText(JSONObject().put("authMode", "NONE").put("permissions", oldGrants).toString())
+        val upgraded = McpAccessStore(file)
+        assertTrue(upgraded.permits(McpFeature.IMAGE_EXPORT, McpOperation.READ))
+        assertTrue(upgraded.permits(McpFeature.IMAGE_IMPORT, McpOperation.WRITE))
+        assertEquals(McpPermission.OFF, upgraded.currentSettings().permissions[backup])
+        assertEquals(McpPermission.OFF, upgraded.currentSettings().permissions[restore])
+
+        upgraded.setPermission(backup, McpPermission.READ_ONLY)
+        val reloaded = McpAccessStore(file)
+        assertTrue(reloaded.permits(backup, McpOperation.READ))
+        assertFalse(reloaded.permits(restore, McpOperation.WRITE))
+        reloaded.setPermission(backup, McpPermission.OFF)
+        reloaded.setPermission(restore, McpPermission.READ_WRITE)
+        val restoreOnly = McpAccessStore(file)
+        assertFalse(restoreOnly.permits(backup, McpOperation.READ))
+        assertTrue(restoreOnly.permits(restore, McpOperation.WRITE))
+    }
+
     @Test fun autoStartMigratesLegacyEnabledAndPreservesConnectionAndCredential() {
         val file = settingsFile()
         file.writeText(JSONObject().put("authMode", "TOKEN").put("token", custom).put("enabled", true)

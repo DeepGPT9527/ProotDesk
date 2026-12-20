@@ -1,0 +1,22 @@
+<resources>
+    <string name="mapping_unavailable">Mapping unavailable. Restore the original source or stop the container and go to More → Edit configuration to repair the mapping.</string>
+    <string name="mapping_stale">Saved mappings changed. Keep a copy of your edits, then reopen this page.</string>
+    <string name="mapping_check_failed">Could not verify the mappings. Check the mapping root in Settings and try again.</string>
+    <string name="mapping_broken">Unavailable mappings: %1$d. Check the source path, file type and symbolic links. Restore the original data or repair each mapping below.</string>
+    <string name="mapping_stop_first">Stop the container before repairing mappings.</string>
+    <string name="mapping_pending_draft">Repair saves immediately. Keep a copy of unfinished edits and reopen this page before repairing.</string>
+    <string name="mapping_pick_file">Choose an existing file</string>
+    <string name="mapping_pick_folder">Choose an existing folder</string>
+    <string name="mapping_recheck">Check mappings again</string>
+    <string name="mapping_relink">Use selected source</string>
+    <string name="mapping_detach">Detach mapping</string>
+    <string name="mapping_detach_title">Detach unavailable mapping?</string>
+    <string name="mapping_relink_title">Use a different source?</string>
+    <string name="mapping_detach_hint">Source: %1$s\nTarget: %2$s\n\nThis saves immediately. The next start will expose the underlying container files. No data is moved or deleted.</string>
+    <string name="mapping_relink_hint">Old source: %1$s\nNew source: %2$s\nTarget: %3$s\n\nThis saves immediately. The container will be able to modify the selected data, including data shared with other containers. No files are copied.</string>
+    <string name="mapping_repaired">Mapping change saved. Review the remaining mappings before starting the container.</string>
+    <string name="mapping_repair_failed">Check that the container is stopped, no upgrade is in progress and the selected source still exists. Check mappings again before retrying.</string>
+    <string name="mapping_next">Next mapping</string>
+    <string name="mapping_ok">All mapping sources are available.</string>
+    <string name="mapping_root_warning">You selected the entire mapping root. The container will be able to read and modify every file in this workspace.</string>
+</resources>

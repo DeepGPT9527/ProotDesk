@@ -12,7 +12,7 @@ internal data class ContainerDeletion(
     val removable: Map<VolumeMount, Any?>,
 )
 
-private fun VolumeMount.overlaps(other: VolumeMount): Boolean {
+internal fun VolumeMount.overlaps(other: VolumeMount): Boolean {
     if (sourceKind != other.sourceKind) return false
     if (sourceKind == MountSource.VOLUME) return sourceId == other.sourceId
     return sourcePath == "." || other.sourcePath == "." || sourcePath == other.sourcePath ||

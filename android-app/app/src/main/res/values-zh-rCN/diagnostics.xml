@@ -1,7 +1,23 @@
 <resources>
     <string name="diagnostics_export">导出诊断摘要</string>
-    <string name="diagnostics_description">保存 JSON 文件，包含应用版本、Android API 级别、各状态的容器数量，以及内存中全部日志按来源统计的条数、警告数和错误数。筛选和暂停不影响统计。摘要不含日志原文、标识符和终端输出。</string>
+    <string name="diagnostics_description">JSON 文件包含应用版本、Android API 级别、各状态的容器数量和各来源的日志条数、警告数、错误数。统计以打开弹窗时内存中的全部日志为准，不受筛选和暂停影响。</string>
+    <string name="diagnostics_crash">附上最近一次记录的界面异常</string>
+    <string name="diagnostics_issues">附上当前结果中的警告和错误（%1$d 条）</string>
+    <string name="diagnostics_issues_hint">选取当前显示结果中最近的 30 条，按发生顺序列出来源、级别和分类。</string>
+    <string name="diagnostics_no_issues">当前结果中没有警告或错误。可检查筛选条件或恢复跟随。</string>
+    <string name="diagnostics_privacy">不含日志原文、标识符、时间戳、路径和终端输出。保存文件不会自动发送给开发者。</string>
+    <string name="diagnostics_preview">预览 JSON</string>
+    <string name="diagnostics_hide">收起预览</string>
     <string name="diagnostics_choose">选择保存位置</string>
     <string name="diagnostics_saved">已保存诊断摘要。</string>
-    <string name="diagnostics_failed">无法保存摘要。请检查剩余空间或选择其他位置。</string>
+    <string name="diagnostics_failed">无法保存摘要。请检查剩余空间和目标目录的写入权限，再重新导出。</string>
+    <string name="logs_errors_only">仅错误</string>
+    <string name="logs_all_levels">全部级别</string>
+    <string name="crash_title">上次使用时应用异常退出</string>
+    <string name="crash_review_hint">重试前请先检查容器列表。创建或恢复中断时，可到「设置 → 数据卷」核对待处理任务。升级进度请在容器页查看。打开核对页面不会自动重试或删除数据。</string>
+    <string name="crash_logs_hint">可在「日志 → 导出诊断摘要」预览文件，按需附上这条异常记录。</string>
+    <string name="crash_dismiss">关闭</string>
+    <string name="crash_logs">查看日志</string>
+    <string name="crash_review">核对任务</string>
+    <string name="crash_ack_failed">未能保存关闭状态，下次启动可能再次提示。</string>
 </resources>

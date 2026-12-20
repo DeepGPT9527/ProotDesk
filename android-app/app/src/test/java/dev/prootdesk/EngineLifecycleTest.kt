@@ -87,10 +87,15 @@ class EngineLifecycleTest {
                 val file = File(a[2], "config.json")
                 val commit = {
                     val cfg = JSONObject(file.readText())
-                    // Match the core publication contract: absent/null arrays are filled,
-                    // explicit arrays survive, and rootfs size is refreshed from disk.
-                    if (cfg.isNull("exposedPorts")) cfg.put("exposedPorts", org.json.JSONArray(listOf("8080/tcp", "53/udp")))
-                    if (cfg.isNull("volumes")) cfg.put("volumes", org.json.JSONArray(listOf("/db")))
+                    if (a.getOrNull(3) == "--confirm-archive") {
+                        check(a[4] == cfg.getString("digest"))
+                        cfg.put("importedArchive", true)
+                    }
+                    // Only registry refreshes fill absent/null config from a pinned manifest.
+                    if (!cfg.optBoolean("importedArchive")) {
+                        if (cfg.isNull("exposedPorts")) cfg.put("exposedPorts", org.json.JSONArray(listOf("8080/tcp", "53/udp")))
+                        if (cfg.isNull("volumes")) cfg.put("volumes", org.json.JSONArray(listOf("/db")))
+                    }
                     cfg.put("rootfsBytes", 99)
                     file.writeText(cfg.toString())
                 }
@@ -216,6 +221,54 @@ class EngineLifecycleTest {
             assertTrue(engine.exec(id, listOf("/bin/echo", "exec-marker")).contains("exec-ok"))
         }
     }
+    @Test(timeout = 20000) fun abnormalChildExitLeavesSiblingAndLoopbackMcpUsable() = runBlocking {
+        val first = container()
+        val sibling = engine.create(engine.images.value.single().id, "sibling")
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        McpAccessStore(File(home, "mcp/settings.json")).apply {
+            configureListener(port, false)
+            setPermission(McpFeature.CONTAINERS_LIST, McpPermission.READ_ONLY)
+        }
+        val host = McpHost(TestContext(home, File(temp.root, "cache"), File(temp.root, "native")), engine) {}
+        fun states(): Map<String, JSONObject> {
+            val url = java.net.URL("http://127.0.0.1:$port/mcp")
+            val connection = url.openConnection() as java.net.HttpURLConnection
+            return try {
+                connection.connectTimeout = 2000
+                connection.readTimeout = 2000
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                val request = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"containers_list"}}"""
+                val bytes = request.toByteArray()
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.outputStream.use { it.write(bytes) }
+                assertEquals(200, connection.responseCode)
+                val result = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }.getJSONObject("result")
+                assertFalse(result.getBoolean("isError"))
+                val rows = org.json.JSONArray(result.getJSONArray("content").getJSONObject(0).getString("text"))
+                (0 until rows.length()).map { rows.getJSONObject(it) }.associateBy { it.getString("id") }
+            } finally { connection.disconnect() }
+        }
+        try {
+            host.start()
+            engine.start(first)
+            engine.start(sibling)
+            assertEquals("RUNNING", states().getValue(first).getString("state"))
+            mains.first().finish(17, "unexpected-exit-tail\n")
+            assertEquals(17, stopped(first).exitCode)
+            val after = states()
+            assertEquals(17, after.getValue(first).getInt("exitCode"))
+            assertEquals("STOPPED", after.getValue(first).getString("state"))
+            assertEquals("RUNNING", after.getValue(sibling).getString("state"))
+            assertTrue(engine.logs(first).contains("unexpected-exit-tail"))
+            assertTrue(engine.exec(sibling, listOf("/bin/echo", "exec-marker")).contains("exec-ok"))
+            host.stop()
+            assertTrue(mains.last().isAlive)
+            assertEquals(Status.RUNNING, row(sibling).state)
+            engine.stop(sibling)
+        } finally { host.shutdown() }
+    }
     @Test fun naturalExitReapsIndependentExec() = runBlocking {
         val id = container(); engine.start(id)
         val command = async(Dispatchers.IO) { engine.exec(id, listOf("/bin/echo", "hold-exec")) }
@@ -240,7 +293,11 @@ class EngineLifecycleTest {
         val command = async(Dispatchers.IO) { engine.exec(id, listOf("/bin/echo", "hold-exec")) }
         assertTrue(execEntered.await(5, TimeUnit.SECONDS))
         execs.single().onDestroy = { assertTrue(d.exists()) }
-        engine.removeContainer(id); command.await(); engine.awaitExitCleanup()
+        engine.removeContainer(id)
+        val output = command.await()
+        assertTrue(output.contains("pending\nterminated\n"))
+        assertTrue(output.contains("exec exit 143"))
+        engine.awaitExitCleanup()
         assertFalse(d.exists()); assertFalse(File(home, "volumes/$id").exists())
         assertEquals(0, engine.activityCount()); assertTrue(engine.containers.value.isEmpty())
     }
@@ -535,6 +592,41 @@ class EngineLifecycleTest {
     private fun row(id: String) = engine.containers.value.first { it.id == id }
     private fun metadataCalls() = builders.count { it.command().getOrNull(1) == "metadata-refresh" }
 
+    @Test fun legacyArchiveConfirmationRequiresUnmarkedImageAndRechecksDigestAndPullEvidence() = runBlocking {
+        val digest = "sha256:" + "a".repeat(64)
+        val changed = "sha256:" + "b".repeat(64)
+        for (id in listOf("legacy", "marked", "downloaded", "damaged")) {
+            val dir = File(home, "images/$id")
+            makeImage(dir, "example/alpine:latest")
+            changeConfig("images/$id") {
+                it.put("digest", digest)
+                if (id == "marked") it.put("importedArchive", false)
+            }
+            if (id == "downloaded") ImageLocalMetadata.record(dir, downloadBytes = 0)
+            if (id == "damaged") File(dir, ".local-image.json").writeText("unreadable")
+        }
+        val pulled = engine.pull("example/alpine:latest")
+        changeConfig("images/$pulled") { it.put("digest", digest) }
+        val container = engine.create("legacy", "keep")
+        val original = snapshot("containers/$container/config.json", "containers/$container/meta.json", "images/legacy/rootfs/app")
+        assertEquals(listOf("legacy"), engine.images.value.filter { it.canConfirmArchive }.map { it.id })
+        for (id in listOf(pulled, "marked", "downloaded", "damaged")) {
+            assertTrue(runCatching { engine.refreshImageMetadata(id, digest) }.isFailure)
+        }
+        changeConfig("images/legacy") { it.put("digest", changed) }
+        assertTrue(runCatching { engine.refreshImageMetadata("legacy", digest) }.isFailure)
+        changeConfig("images/legacy") { it.put("digest", digest) }
+        assertEquals(0, metadataCalls())
+        engine.refreshImageMetadata("legacy", digest)
+        assertEquals(listOf("--confirm-archive", digest), builders.last().command().drop(3))
+        assertTrue(engine.images.value.none { it.canConfirmArchive })
+        assertTrue(JSONObject(configFile("images/legacy").readText()).getBoolean("importedArchive"))
+        assertTrue(runCatching { engine.refreshImageMetadata("legacy", digest) }.isFailure)
+        engine.refreshImageMetadata("legacy")
+        assertEquals(3, builders.last().command().size)
+        assertEquals(2, metadataCalls())
+        assertSnapshot(original)
+    }
     @Test fun metadataRefreshCompletesSameImageAndDigestDefaultsWithoutRewritingContainer() = runBlocking {
         val image = engine.pull("fixture:arm64")
         val id = engine.create(image, "old", mounts = listOf(MountRequest("/user-db", copyInitial = false)))

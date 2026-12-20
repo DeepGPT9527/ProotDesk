@@ -4,6 +4,7 @@
     <string name="notification_title">ProotDesk is running</string>
     <string name="notification_stop">Stop containers and MCP</string>
     <string name="notification_expanded">%1$s\n“%2$s” stops container processes and sessions, closes the MCP listener and finishes pending requests. Engine image pulls, container creation and upgrades continue.</string>
+    <string name="notification_document_transfer">Container backup or restore in progress</string>
     <string name="notification_shared_network">Sharing the phone’s network</string>
     <plurals name="notification_running">
         <item quantity="one">%1$d running container</item>

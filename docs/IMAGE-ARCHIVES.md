@@ -1,4 +1,4 @@
-# Image archives and safe path operations (0.3)
+# Image archives and safe path operations · 0.0.3
 
 ## Commands
 
@@ -10,7 +10,7 @@ core mount-init <objectDir> <guestAbsolutePath> <newHostPath> <file|directory>
 ```
 
 Existing `pull`, `clone`, `metadata-refresh`, `volume-init`, `verify` and Config fields
-remain compatible. These new local commands do not access registries or change a
+remain compatible. These local commands do not access registries or change a
 running container. stdout remains JSONL with `stage` / `message`; `complete` follows
 successful publication. Errors return a nonzero exit code.
 
@@ -19,6 +19,19 @@ Objects/files are staged in the destination filesystem, then committed with
 `renameat2(RENAME_NOREPLACE)`. Source image objects/config/rootfs are not rewritten.
 Destination ancestor symlinks are rejected. A directory fsync failure after commit
 is a durability warning, not a false claim that publication was rolled back.
+
+## Refreshing a legacy archive
+
+Use **Images → Confirm source** only after confirming that the saved reference
+and digest belong to an imported Docker or OCI archive. New imports record
+`importedArchive=true` and new pulls record `false`. Older records without
+the field may be ambiguous. A failed registry request cannot establish origin.
+
+For a verified unmarked ARM64 archive, `core metadata-refresh <imageDir> --confirm-archive <digest>`
+checks the complete saved digest and atomically updates the existing config
+with the origin and recomputed size. Future refreshes stay offline.
+The app also checks local download and pull history before allowing confirmation.
+See [MCP](MCP.md) for the optional argument.
 
 ## Import
 
@@ -225,7 +238,7 @@ symlink to an apparent host absolute path is still rooted inside guest space; ho
 content is never read. Destination within the original rootfs is rejected. Existing
 mapping host paths are never overwritten. No running container is stopped/modified.
 
-## Evidence (box main, Go 1.26.0)
+## Historical 0.3 evidence (box main, Go 1.26.0)
 
 Final mtime-corrected revision: Linux race **103 PASS / 0 FAIL / 2 default SKIP**,
 8.017s; full suite with forced fixture hardlink denial **103 PASS / 0 FAIL / 2 SKIP**,

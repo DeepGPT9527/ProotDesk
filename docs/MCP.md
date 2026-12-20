@@ -1,4 +1,4 @@
-# ProotDesk MCP · 0.0.1
+# ProotDesk MCP · 0.0.3
 
 [中文入门](../README.md#mcp-本机服务) · [English quick start](../README.en.md#local-mcp-server) · [Terminal](TERMINAL.md)
 
@@ -13,19 +13,31 @@ A fresh installation has **the listener, start-on-open and all tool permissions 
 
 **Start on app open** is an independent preference, off by default. Manually starting the service leaves this preference unchanged. A manual stop or revocation clears it. A bind or port change stops the current listener but preserves the preference. Start manually to use the new address immediately, or reopen the app with the preference enabled. A failed restore preserves the preference for another attempt. Older settings without `autoStartOnOpen` migrate the old `enabled` value unless revoked. Android may terminate the service. There is no device-boot startup.
 
+### Recovering from a settings or service error
+
+- If settings cannot be read, check app storage and select **Retry loading settings**. Existing credentials stay in place.
+- If a save fails, the previous settings remain in effect. The open screen keeps your port, browser origins and token draft. Fix the reported issue and save again. Leaving the page or dismissing the token editor discards the token draft. A failed permission save keeps the preview open unless another change requires a fresh review. If revocation failed, stop the listener immediately and retry revocation after checking storage.
+- If a manual stop cannot save its preference, the listener closes and the running app blocks automatic restart on rotation. Select **Retry saving stop preference** before the app process exits. The previous start-on-open choice may still apply after a process restart.
+- If the port is busy, save an unused port and start again. If Android rejects or delays foreground promotion, bring ProotDesk to the foreground, check background restrictions and retry. The listener waits up to four seconds for confirmation from the service before admitting calls. On failure it closes without recording a successful start. Android still controls process lifetime and notification visibility.
+- If network interface enumeration fails, LAN requests return HTTP 503 before reading the body. Retry after reconnecting. Local loopback requests do not require interface enumeration.
+
 ## Permission presets
 
-The **56 tools** use **54 saved permissions** in **10 groups**. Clear search to see **Set all** or a **Group** action. Search expands matching groups and hides bulk actions. Review the scope, before and after counts and the number of write tools before confirming. A stale preview requires a new review.
+ProotDesk 0.0.3 has **58 tools** (23 READ, 35 WRITE), **56 saved permissions** and **10 groups**. When you upgrade from 0.0.2, [container backup and restore](#container-backup-and-restore) remain disabled even if you had granted all 56 earlier tools. Clear search to see **Set all** or a **Group** action. Search expands matching groups and hides bulk actions. Review the scope, before and after counts and the number of write tools before confirming. A stale preview requires a new review.
 
 | Preset | Across all groups | Within one group |
 | --- | --- | --- |
 | Disable all | No tools granted | Disable only the selected group |
-| Allow reads only | 22 READ allowed, 34 WRITE disabled | Keep only READ operations in that group |
-| Allow all | All 56 tools granted | Grant all supported operations in that group |
+| Allow reads only | 23 READ allowed, 35 WRITE disabled | Keep only READ operations in that group |
+| Allow all | All 58 tools granted | Grant all supported operations in that group |
+
+**Allow reads only** includes container backup and archive download. A backup may expose credentials, the entire root filesystem and every mounted file. Review the selected tools before confirming.
 
 Read-only rows offer OFF and READ_ONLY. Write-only rows offer OFF and READ_WRITE. The shared container creation row offers all three levels. READ_ONLY on a write-only tool from an older configuration grants no access. A stopped, revoked or cleaning listener cannot accept calls even when tools are granted. Disabling the listener preserves tool grants. Changes interrupt requests and trigger cleanup of MCP-owned terminals. See [Cancellation](#cancellation-is-not-rollback).
 
 **localhost means the phone running ProotDesk. A cloud Agent's localhost is a different machine and cannot reach the phone.** Supply your own reachable network/VPN and address if needed. Browser mixed-content/private-network policies may independently prevent a connection.
+
+Each `terminal_open` or `terminal_exec` request checks the configured mounts before launching a process. If another container deletes a mapped file, even unrelated commands can fail while the container remains running. Restore the source at the same path with the expected type and retry. ProotDesk does not recreate deleted data during this check. A missing source, changed type or symbolic link also produces a repair hint in `files_list`, `container_config_write`, `container_start` and backup status without disclosing the source path. Stop the container and open **More → Edit configuration** to select another existing source of the same type or detach the broken mapping.
 
 The `terminal_open`, `terminal_send` and `terminal_exec` permissions allow arbitrary container commands. Other switches cannot restrict the commands executed by a shell. Commands can access/change data visible through the container and its mounts. PRoot is not a hostile-code isolation boundary. Config environment variables, files, terminal output and logs may contain application secrets. Only grant these capabilities to trusted Agents.
 
@@ -88,9 +100,20 @@ Changing authentication cancels in-flight MCP resources. Switching to NONE means
 - At most **8 socket workers** with no queued handler backlog, **4 admitted requests**, **5-second socket read timeout**, **30-second per-call coroutine timeout**. Further admitted requests return 429. During local cleanup admission returns 503. Connections close after each response so an unread rejected body cannot be interpreted as a pipelined request. Blocking body reads are cancellable best-effort and additionally bounded by socket timeout. Engine APIs keep their own bounded cleanup/locks.
 - All WRITE tools require `acknowledged:true`. Destructive tools advertise `destructiveHint:true`. `upgrade_enqueue` additionally requires `acknowledgedDataRisk:true`. This preserves, rather than substitutes for, Engine preconditions, locks, audit, no-overwrite checks, stop-before-edit and data-risk acknowledgement.
 
+### Download settings
+
+Grant only the relevant download tool permissions. Read the current values with `download_settings_read` before changing them. Keep the original mirror order and both IP flags for restoration. Each write requires `acknowledged:true`.
+
+| Tool | Example arguments | Effect |
+| --- | --- | --- |
+| `download_mirrors_write` | `{"mirrors":["mirror.example:443"],"acknowledged":true}` | Replaces the ordered list of up to eight HTTPS hosts. An empty array clears the list. The IP policy stays unchanged. |
+| `download_ip_families_write` | `{"ipv4":true,"ipv6":true,"acknowledged":true}` | Enables at least one IP family. The mirror list stays unchanged. |
+
+Use an isolated development profile for testing and avoid starting downloads while test values are active. Restore both original values and read them back. A failed write leaves the current in-memory settings and the saved file intact. On startup, a malformed download settings file falls back to the default IPv4 policy and no mirrors in memory. Subsequent writes fail until the file becomes readable and valid. These tools cannot modify MCP authentication or permissions.
+
 ### Cancellation is not rollback
 
-Local stop, revocation, token/origin/permission changes pause admission, cancel in-flight call jobs, close archive streams/jobs and best-effort close terminals created by MCP (not local UI-created sessions). Stop and revocation close the listener. A permission change can keep it bound while cleanup temporarily pauses new calls. Failures are recorded with fixed local messages and are not reported as successful shutdown of Engine resources. `McpHost.isRunning()` includes listener/cleanup/in-flight call/archive activity for foreground-service integration.
+Local stop, revocation, token/origin/permission changes pause admission, cancel in-flight call jobs, close archive streams/jobs and best-effort close terminals created by MCP (not local UI-created sessions). Stop and revocation close the listener. A permission change can keep it bound while cleanup temporarily pauses new calls. ProotDesk invalidates all transfer handles even if one staging file cannot be deleted. Storage failures can leave temporary files behind. Failures are recorded with fixed local messages and are not reported as successful shutdown of Engine resources. `McpHost.isRunning()` includes listener/cleanup/in-flight call/archive activity for foreground-service integration.
 
 **Already committed writes cannot be undone.** Asynchronous Engine pull, creation and upgrade submissions are accepted transactions and can continue after request completion/revocation. Inspect local task state and use separately authorised pull control tools or the local UI. Imported images that have already committed remain installed. Closing an HTTP connection is not a transaction rollback guarantee. File/PTY cleanup continues to use Engine's process/IO tracking.
 
@@ -99,7 +122,7 @@ Local stop, revocation, token/origin/permission changes pause admission, cancel 
 | Group | READ tools | WRITE tools |
 |---|---|---|
 | Images | `images_list`, `image_defaults`, `image_export` | `image_remove`, `image_refresh_metadata`, `image_import` |
-| Containers | `containers_list`, `container_defaults`, `container_config_read`, `container_create_tasks` | `container_create`, `container_create_cancel`, `container_start`, `container_stop`, `container_restart`, `container_remove`, `container_config_write`, `container_default_open_port` |
+| Containers | `containers_list`, `container_defaults`, `container_config_read`, `container_create_tasks`, `container_backup` | `container_restore`, `container_create`, `container_create_cancel`, `container_start`, `container_stop`, `container_restart`, `container_remove`, `container_config_write`, `container_default_open_port` |
 | Volumes / mounts / mapping | `volumes_list`, `mounts_list`, `mapping_sources_list` | `volume_remove`, `mapping_source_create`, `mapping_source_import` |
 | Pulls | `pull_tasks_list` | `pull_enqueue`, `pull_pause`, `pull_resume`, `pull_remove` |
 | Upgrade | `upgrade_tasks_list` | `upgrade_enqueue`, `upgrade_rollback` |
@@ -117,17 +140,32 @@ After local review, a task may appear as `ARCHIVED`. This records the user's ack
 
 ### Terminal and file limits
 
+`terminal_exec` runs inside one MCP request with a 30-second server timeout. Package installation can exceed this limit and leave some files on disk before the package manager records a successful install. For longer work, use `terminal_open`, send the command once with `terminal_send`, and poll `terminal_read` until the command finishes. Verify the exit status and the package manager's installed state. Keep that session open while its child processes are needed. See the [Alpine device test](ROUND14-REPORT.md#追加实测--alpine-数据库服务).
+
 `terminal_open` defaults to `/bin/sh`, 24 rows and 80 columns. `terminal_open` and `terminal_resize` accept 1–500 for each dimension. `terminal_send` forwards the supplied text as UTF-8 (up to 65,536 bytes). Include `\r` for an Enter key when needed. Acknowledgement only confirms a PTY write. Check the result before resending any input with an unknown outcome. See [the PTY protocol](TERMINAL.md).
 
 `terminal_read` takes `sessionId`, `afterSequence` (default 0), `maxBytes` (≤65536). `sequence` is a raw-byte offset. Use the returned sequence as the next cursor. Preserve it even after a partial chunk read. `trimmed` means old bytes were evicted. Output is base64.
 
 `files_list` requires `id` and accepts a container `path` (default `/`), a nonnegative integer `offset` (default `0`) and an integer `limit` from `1` to `500` (default `100`). Invalid pagination arguments return JSON-RPC `-32602` before the directory is read. Each page includes `total`, `nextOffset` and `skippedNonUtf8`. Names with invalid UTF-8 are omitted before pagination and excluded from `total`. The skipped count covers the entire directory and repeats on every page. Pass `nextOffset` as the next `offset` until it is `null`. An offset at or beyond `total` returns an empty page. Entries contain name/path/kind/size/octal mode/modifiedMs/mounted. `file_read` returns base64, optional valid UTF-8 text, full file size/SHA256 and truncation, with `maxBytes` ≤262144. `file_write` accepts ≤256KiB base64, `overwrite:false` by default and optional `expectedSha256` optimistic checking. Rename never overwrites. Deletion defaults to nonrecursive. Every filesystem operation goes through the Engine, which enforces container path, mount and symlink checks. No root host-filesystem API, `hostPath`, or arbitrary Android URI is exposed. Local SAF import/export remains available through the local UI only.
 
+### Container backup and restore
+
+These tools use the [ProotDesk container archive](CONTAINER-BACKUP.md). Docker and OCI image archives use the separate image tools. Use a trusted connection and protect the unencrypted archive.
+
+1. Stop the source and other containers using its data. Enable `container_backup`, `transfer_status` and `transfer_read` for reads. Call `container_backup` with `{"id":"source-id"}`. Keep the returned `transferId` and poll `transfer_status` with `{"transferId":"download-id"}` until `READY` or `FAILED`.
+2. At `READY`, call `transfer_read` with `{"transferId":"download-id","offset":0}`. Decode each `dataBase64` chunk and follow `nextOffset` until `eof`. Verify the total size and SHA-256. Use `transfer_remove` with `acknowledged:true` to release the handle when finished.
+3. For restore enable `transfer_upload_begin`, `transfer_upload_append` and `container_restore` for writes, plus `transfer_status` for reads. Upload the archive using the steps below. Pass the new upload handle to `container_restore` with `{"transferId":"upload-id","name":"restored-copy","acknowledged":true}`. Choose an unused name. If the initial name check fails while the transfer is still `UPLOADING`, retry with another name.
+4. Poll the upload handle until `DONE` or `FAILED`. On success, `containerId` identifies the new stopped container. Check the independent mounts and data before starting it. On failure, read the sanitized `error`. After an interruption near publication, check the container list before retrying. Removing a handle cannot undo a committed restore.
+
+Backup reports `pack → write`. Restore reports `read → unpack → publish`. Polling may skip short stages. `stageBytes` counts compressed bytes in the current stage and resets on transition. Calculate a percentage only when `stageTotalBytes` is positive. Packing has no known total and publication has no byte percentage. A stage reaching 100% does not establish success. Use `state` for completion. The handle fields `size` and `expectedSize` retain their transfer meanings. Progress is polled, with no SSE or restart resume.
+
 ### Private chunk archive transfer
 
 Transfers use random private handles. The client sends or receives data in chunks.
 
-1. For upload, enable `transfer_upload_begin`/`transfer_upload_append` WRITE, `transfer_status` READ and the chosen `image_import` or `mapping_source_import` WRITE. Begin with exact `size` and lowercase full archive `sha256`.
+For `image_import`, `reference` selects an image in the archive. For an OCI archive with a single tagged image, omit it or supply the matching tag. Supplying a new tag can cause the import to fail. If the upload was already sealed, remove the failed handle and upload again. See [archive selection](IMAGE-ARCHIVES.md#selection-is-explicit).
+
+1. For upload, enable `transfer_upload_begin`/`transfer_upload_append` WRITE, `transfer_status` READ and the chosen `image_import`, `container_restore` or `mapping_source_import` WRITE. Begin with exact `size` and lowercase full archive `sha256`.
 2. Append `dataBase64` chunks ≤256KiB at the exact current raw byte offset. A duplicate/replayed offset is rejected. After an ambiguous network outcome query status before retrying. The declared size cannot be exceeded.
 3. Import seals only after exact full size and SHA256 verification, then starts a bounded **5-minute asynchronous Engine stream job**. Query `transfer_status` to follow `IMPORTING` → `DONE` or `FAILED`. Image success includes `imageId`. Return of a handle is not import success.
 4. For export, enable `image_export`, `transfer_status` and `transfer_read` READ independently. Each `image_export(id,format=docker|oci)` call reserves a **new** handle. Query its status until `READY` before reading the archive. Then read ≤256KiB chunks using `offset` and returned `nextOffset`. Check full `sha256` after download.
@@ -148,10 +186,22 @@ MCP staging allows **512 MiB per archive**, **1 GiB in total** and **four handle
 
 Unit and integration tests use temporary stores, synthetic Engine objects and ephemeral loopback listeners. They exercise the tool registry, authorization matrix, lifecycle, permission previews, batch persistence, JSON-RPC validation, cancellation and transfer limits. See [Contributing](../CONTRIBUTING.md) for test commands.
 
-Historical test totals belong to the versions in which they were measured. Local JVM tests do not establish Android foreground-service behavior, device-specific networking, real container execution or acceptance of this candidate. Verify those separately on a device with disposable data.
+Round 14 adds fault injection for failed saves, foreground promotion delays and rejection, invalid transfer cleanup, network and journal failures, interrupted child processes and both download writes. See the [stability record](STABILITY.md) and [device checklist](TODO-ROUND4.md) for current results.
+
+The [round 14 device report](ROUND14-REPORT.md) covers development APKs labeled 0.0.2 (`dev.prootdesk.beta`). It records a complete backup and restore over MCP on a 4 KiB page Android device. The restored instance retained its own writes after a restart. An incomplete archive with a valid upload digest failed during unpacking without publishing a container or new mounts.
+
+The first round 14 device run exercised 43 of 58 tools. One of six successful `terminal_close` requests left a session in `ERROR` with exit code 0. After the [terminal fix](TERMINAL.md), all 11 explicit closes and 3 container stops on the device left sessions in `CLOSED` with the expected final output. Check the final state with `terminals_list` and read the last output with `terminal_read`.
+
+The follow-up run on the fixed build successfully called all 58 tools, including a complete container backup and restore, a local image upgrade with independent mount data, and rollback. The two download settings writes used the existing values and verified them on readback. Changes to live download policy still need an isolated device.
+
+The round 14 results apply only to those development APKs. Verify foreground-service behavior, device-specific networking and real container execution separately on a device with the 0.0.3 release APK and disposable data.
 
 ### Refreshing imported images
 
 For new Docker and OCI archive imports, `image_refresh_metadata` uses the saved `importedArchive` flag to recalculate the local root filesystem size offline. It preserves the digest and launch settings. Registry pulls still refresh against the pinned digest.
 
-Earlier imports lack this flag and may return `MANIFEST_UNKNOWN` if the registry has no matching manifest. Keep the original image and containers. To use offline refresh, import the archive under a separate name.
+Starting with 0.0.3, new registry pulls store `importedArchive=false`. Earlier pulls and imports can both lack this flag. An absent flag, a name like `imported:latest` or a `MANIFEST_UNKNOWN` response cannot establish the source.
+
+For an older image, check `images_list`. The field `canConfirmArchive=true` means that the source is unknown and confirmation is available. Only continue if the user independently confirms that this exact image came from a Docker or OCI archive. On the Images tab, use **Confirm source** on its card and verify the reference and digest. Alternatively, call `image_refresh_metadata` with the image ID, `acknowledged=true` and `confirmedArchiveDigest` equal to the full saved `sha256:…` value. Existing write authorization is required. The app rechecks the saved digest, origin flag, pull history and download metadata. Omit the optional argument for ordinary refreshes. If the origin is unclear, keep the image and containers intact and reimport a known archive under a separate name.
+
+The core CLI accepts `metadata-refresh <imageDir> --confirm-archive <digest>` for a verified unmarked ARM64 import. The CLI cannot inspect the app's pull history. The refresh lock protects the digest and flag check. A single atomic config replacement records `importedArchive=true` and the new size. Subsequent refreshes stay offline. This persistent change does not rewrite container settings or root filesystem data.

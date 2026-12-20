@@ -1,7 +1,23 @@
 <resources>
     <string name="diagnostics_export">Export diagnostics</string>
-    <string name="diagnostics_description">Save a JSON summary with app version, Android API level, container state counts and totals, warnings and errors by source for all retained log entries. Filters and pause do not apply. Messages, identifiers and terminal output are excluded.</string>
+    <string name="diagnostics_description">The JSON file includes the app version, Android API level, container counts by state and totals by log source and severity. Counts cover all retained entries when this dialog opened, regardless of filters or pause.</string>
+    <string name="diagnostics_crash">Include the last recorded UI crash</string>
+    <string name="diagnostics_issues">Include visible warnings and errors (%1$d)</string>
+    <string name="diagnostics_issues_hint">Up to 30 most recent issues in the current results, oldest first. Includes source, severity and category only.</string>
+    <string name="diagnostics_no_issues">No warnings or errors in the current results. Check the filters or resume live updates.</string>
+    <string name="diagnostics_privacy">No messages, identifiers, timestamps, paths or terminal output. Saving a file does not send it to the developer.</string>
+    <string name="diagnostics_preview">Preview JSON</string>
+    <string name="diagnostics_hide">Hide preview</string>
     <string name="diagnostics_choose">Choose location</string>
     <string name="diagnostics_saved">Diagnostic summary saved.</string>
-    <string name="diagnostics_failed">Could not save the summary. Check available storage or choose another location.</string>
+    <string name="diagnostics_failed">Could not save the summary. Check available storage and access to the destination, then export again.</string>
+    <string name="logs_errors_only">Errors only</string>
+    <string name="logs_all_levels">All levels</string>
+    <string name="crash_title">ProotDesk closed unexpectedly</string>
+    <string name="crash_review_hint">Check the container list before retrying. If creation or restore was interrupted, review pending tasks under Settings → Volumes. Check upgrades on the Containers tab. Opening the review page does not retry or delete anything.</string>
+    <string name="crash_logs_hint">Use Logs → Export diagnostics to preview a summary. You can include the recorded failure above.</string>
+    <string name="crash_dismiss">Dismiss</string>
+    <string name="crash_logs">View logs</string>
+    <string name="crash_review">Review tasks</string>
+    <string name="crash_ack_failed">Could not save the dismissal. This notice may return at startup.</string>
 </resources>

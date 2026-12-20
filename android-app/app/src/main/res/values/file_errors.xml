@@ -14,4 +14,16 @@
     <string name="files_path">Choose a valid new path. Use the parent button instead of .. to go up.</string>
     <string name="files_unknown">File operation failed. Refresh to check the result and verify the path before retrying.</string>
     <string name="files_picker">The system file picker is unavailable. Enable the system Files app and try again.</string>
+    <string name="files_refresh">Refresh folder</string>
+    <string name="files_retry_directory">Retry folder</string>
+    <string name="files_retry_read">Retry reading file</string>
+    <string name="files_retry_more">Retry loading more</string>
+    <string name="files_load_more">Load more · %1$d of %2$d shown</string>
+    <string name="files_save">Save</string>
+    <string name="files_retry_save">Retry save</string>
+    <string name="files_draft_kept">Save not confirmed. Your draft is still here.</string>
+    <string name="files_save_interrupted">Saving was interrupted. Check the file before deciding whether to retry.</string>
+    <string name="files_save_title">Replace file contents?</string>
+    <string name="files_save_warning">Saving UTF-8 text checks the original SHA256. If the file changed, the write is refused. Other containers may share this file. Services do not restart automatically.</string>
+    <string name="files_save_confirm">Replace</string>
 </resources>

@@ -43,12 +43,20 @@ private fun mountJson(m: VolumeMount) = mcpJson("sourceId" to m.sourceId, "targe
 class McpEngineTools(private val engine: Engine, private val transfers: McpTransferStore, private val onActivityChange: () -> Unit = {}) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val opened = ConcurrentHashMap.newKeySet<String>()
-    fun cancelTransfers() { transfers.closeAll(); runCatching(onActivityChange) }
+    fun cancelTransfers() {
+        try { transfers.closeAll() }
+        catch (_: Exception) { runCatching { engine.clientEvent("MCP transfer cleanup incomplete", true) } }
+        finally { runCatching(onActivityChange) }
+    }
     val activeTransfers: Int get() = transfers.activeJobs()
     private fun background(id: String, action: suspend () -> String?) {
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try { val imageId = withTimeout(300_000) { action() }; transfers.complete(id, imageId) }
-            catch (_: Exception) { transfers.failed(id); engine.clientEvent("MCP archive transfer failed or cancelled", true) }
+            catch (failure: Exception) {
+                // A staging file can itself be unwritable after the original failure.
+                runCatching { transfers.failed(id, failure) }
+                runCatching { engine.clientEvent("MCP archive transfer failed or cancelled", true) }
+            }
             finally { runCatching(onActivityChange) }
         }
         try { transfers.attachJob(id, job) }
@@ -77,11 +85,15 @@ class McpEngineTools(private val engine: Engine, private val transfers: McpTrans
         tool(name, feature, McpOperation.WRITE, description, fields, required, destructive, action)
     val tools: List<McpTool> = listOf(
         read("images_list", McpFeature.IMAGES_LIST, "List committed ARM64 images") { _ -> engine.images.value.map {
-            mcpJson("id" to it.id, "reference" to it.reference, "digest" to it.digest)
+            mcpJson("id" to it.id, "reference" to it.reference, "digest" to it.digest, "canConfirmArchive" to it.canConfirmArchive)
         }.let(::JSONArray) },
         read("image_defaults", McpFeature.IMAGE_DEFAULTS, "Read image ENTRYPOINT/CMD, Env and Workdir defaults (may contain environment secrets). PRoot supports these defaults; CMD overrides preserve ENTRYPOINT. ports are metadata, not Docker -p forwarding", id, listOf("id")) { defaultJson(engine.imageDefaults(it.getString("id"))) },
         write("image_remove", McpFeature.IMAGE_REMOVE, "Delete an unreferenced image", id, listOf("id"), true) { engine.removeImage(it.getString("id")) },
-        write("image_refresh_metadata", McpFeature.IMAGE_REFRESH, "Refresh image metadata using Engine lock", id, listOf("id")) { engine.refreshImageMetadata(it.getString("id")) },
+        write("image_refresh_metadata", McpFeature.IMAGE_REFRESH,
+            "Refresh image metadata. Only if the user confirms a legacy Docker or OCI archive import and images_list reports canConfirmArchive=true, pass its exact digest as confirmedArchiveDigest to mark the image permanently for offline refresh. A registry error alone never proves archive origin.",
+            id + ("confirmedArchiveDigest" to mcpString(71).put("minLength", 71)), listOf("id")) {
+            engine.refreshImageMetadata(it.getString("id"), it.text("confirmedArchiveDigest"))
+        },
         read("containers_list", McpFeature.CONTAINERS_LIST, "List container lifecycle state") { _ -> JSONArray(engine.containers.value.map {
             mcpJson("id" to it.id, "name" to it.name, "imageId" to it.imageId, "image" to it.image, "state" to it.state,
                 "exitCode" to it.exitCode, "error" to it.error,
@@ -210,15 +222,49 @@ class McpEngineTools(private val engine: Engine, private val transfers: McpTrans
             "transferId" to mcpString(64), "offset" to mcpInt(0, MCP_TRANSFER_MAX), "dataBase64" to mcpString(349528)), listOf("transferId", "offset", "dataBase64")) {
             transfers.append(it.getString("transferId"), it.getLong("offset"), it.getString("dataBase64"))
         },
-        read("transfer_status", McpFeature.TRANSFER_STATUS, "Read private handle progress/state/digest only; no credentials, URI or host paths", mapOf("transferId" to mcpString(64)), listOf("transferId")) {
+        read("transfer_status", McpFeature.TRANSFER_STATUS, "Poll transfer state, stage, stageBytes, nullable stageTotalBytes, digest and resulting imageId or containerId. Check state for completion", mapOf("transferId" to mcpString(64)), listOf("transferId")) {
             transfers.status(it.getString("transferId"))
         },
         read("transfer_read", McpFeature.TRANSFER_READ, "Read completed export archive as <=256KiB base64; download cannot expose incomplete archive", mapOf(
             "transferId" to mcpString(64), "offset" to mcpInt(0, MCP_TRANSFER_MAX), "maxBytes" to mcpInt(1, MCP_TRANSFER_CHUNK.toLong())), listOf("transferId", "offset")) {
             transfers.read(it.getString("transferId"), it.getLong("offset"), it.optInt("maxBytes", MCP_TRANSFER_CHUNK))
         },
-        write("transfer_remove", McpFeature.TRANSFER_REMOVE, "Cancel archive job, close its stream and remove only private transfer temp; cannot undo a committed image import", mapOf("transferId" to mcpString(64)), listOf("transferId"), true) {
+        write("transfer_remove", McpFeature.TRANSFER_REMOVE, "Cancel archive job, close its stream and remove only private transfer temp; cannot undo a committed image import or container restore", mapOf("transferId" to mcpString(64)), listOf("transferId"), true) {
             transfers.remove(it.getString("transferId")); Unit
+        },
+        read("container_backup", McpFeature.CONTAINER_BACKUP,
+            "Back up a stopped container, root filesystem, configuration and all mounts to a new private download handle. " +
+                "Unencrypted and may contain secrets. Stop other containers sharing the data. Limit 512 MiB. " +
+                "Poll transfer_status until READY, then download with transfer_read.", id, listOf("id")) {
+            val container = it.getString("id")
+            val handle = transfers.beginExport().getString("transferId")
+            val output = transfers.exportOutput(handle)
+            transfers.report(handle, ContainerTransferProgress("pack", 0))
+            background(handle) {
+                engine.backupContainerStream(container, output) { event -> transfers.report(handle, event) }
+                null
+            }
+            transfers.status(handle)
+        },
+        write("container_restore", McpFeature.CONTAINER_RESTORE,
+            "Restore a trusted, complete SHA-256 verified upload as a new stopped container with independent data. " +
+                "Poll transfer_status until DONE for containerId. A cancelled request cannot undo publication.",
+            mapOf("transferId" to mcpString(64), "name" to mcpString(128)), listOf("transferId", "name")) {
+            val name = it.getString("name").trim()
+            require(name.isNotEmpty() && name.none { ch -> ch.isISOControl() })
+            val handle = it.getString("transferId")
+            engine.requireRestoreNameAvailable(name)
+            val size = transfers.status(handle).getLong("size")
+            require(size > 0)
+            val input = transfers.sealForImport(handle)
+            transfers.report(handle, ContainerTransferProgress("read", 0, size))
+            background(handle) {
+                engine.restoreContainerStream(input, size, name,
+                    onProgress = { event -> transfers.report(handle, event) },
+                    onPublished = { container -> transfers.complete(handle, containerId = container) })
+                null
+            }
+            transfers.status(handle)
         },
         write("image_import", McpFeature.IMAGE_IMPORT, "Seal complete size/SHA256-verified upload and start asynchronous Engine import. Read transfer_status for DONE/FAILED; never supplies Android URI", mapOf(
             "transferId" to mcpString(64), "reference" to mcpString(1024, true)), listOf("transferId")) {

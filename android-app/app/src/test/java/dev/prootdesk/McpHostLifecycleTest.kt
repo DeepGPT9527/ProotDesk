@@ -58,7 +58,11 @@ class McpHostLifecycleTest {
                 socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 2000)
                 socket.soTimeout = 2000
                 socket.getOutputStream().write("GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nConnection: close\r\n\r\n".toByteArray())
-                assertTrue(socket.getInputStream().bufferedReader().readLine().orEmpty().startsWith("HTTP/"))
+                // Read through EOF before stopping the listener. Otherwise the test can
+                // tear down NanoHTTPD between writing the status line and the body.
+                val response = socket.getInputStream().bufferedReader().readText()
+                assertTrue(response.startsWith("HTTP/"))
+                assertTrue(response.contains("\r\n\r\n"))
             }
             current.shutdown()
             current.shutdown()
@@ -206,6 +210,107 @@ class McpHostLifecycleTest {
         assertEquals(previous, current.access.currentSettings())
         assertEquals(previous, McpAccessStore(accessFile).currentSettings())
     }
+    @Test(timeout = 15000) fun failedStopCannotReopenOnRotationAndLaterRetryPersists() = runBlocking {
+        val current = host()
+        current.setAutoStartOnOpen(true)
+        current.start()
+        val blocker = File(accessFile.parentFile, "settings.json.tmp")
+        assertTrue(blocker.mkdir())
+        assertThrows(IOException::class.java) { current.stop() }
+        kotlinx.coroutines.withTimeout(4000) { current.cleaningUp.first { !it } }
+        assertFalse(current.running.value)
+        assertTrue(current.stopPending.value)
+        assertTrue(current.access.currentSettings().autoStartOnOpen)
+        assertTrue(blocker.delete())
+        current.restoreIfEnabled()
+        assertFalse(current.running.value)
+        current.stop()
+        assertFalse(current.stopPending.value)
+        assertFalse(McpAccessStore(accessFile).currentSettings().autoStartOnOpen)
+        current.shutdown()
+        val reopened = host()
+        reopened.restoreIfEnabled()
+        assertFalse(reopened.running.value)
+    }
+
+    @Test(timeout = 15000) fun promotionTimeoutKeepsAdmissionPausedClosesThePortAndAllowsRetry() = runBlocking {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val blockOnce = java.util.concurrent.atomic.AtomicBoolean(true)
+        val current = McpHost(context, engine) {
+            if (blockOnce.compareAndSet(true, false)) {
+                entered.countDown()
+                release.await(7, java.util.concurrent.TimeUnit.SECONDS)
+                throw java.util.concurrent.TimeoutException("private")
+            }
+        }.also { hosts.add(it) }
+        val port = current.access.currentSettings().port
+        val start = java.util.concurrent.FutureTask { runCatching { current.start() }.exceptionOrNull() }
+        Thread(start).start()
+        try {
+            assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse(current.running.value)
+            assertFalse(McpAccessStore(accessFile).currentSettings().enabled)
+            assertEquals(503, post(port, """{"jsonrpc":"2.0","id":1,"method":"ping"}""").first)
+        } finally { release.countDown() }
+        assertTrue(start.get(4, java.util.concurrent.TimeUnit.SECONDS) is McpForegroundRejected)
+        kotlinx.coroutines.withTimeout(4000) { current.cleaningUp.first { !it } }
+        assertFalse(current.running.value)
+        assertFalse(current.needsForeground())
+        assertFalse(McpAccessStore(accessFile).currentSettings().enabled)
+        current.start()
+        assertEquals(200, post(port, """{"jsonrpc":"2.0","id":2,"method":"ping"}""").first)
+    }
+
+    private fun post(port: Int, body: String): Pair<Int, String> {
+        val connection = java.net.URL("http://127.0.0.1:$port/mcp").openConnection() as java.net.HttpURLConnection
+        return try {
+            connection.connectTimeout = 2000
+            connection.readTimeout = 2000
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            val bytes = body.toByteArray()
+            connection.setFixedLengthStreamingMode(bytes.size)
+            connection.outputStream.use { it.write(bytes) }
+            val status = connection.responseCode
+            val stream = if (status == 200) connection.inputStream else connection.errorStream
+            status to stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        } finally { connection.disconnect() }
+    }
+
+    @Test(timeout = 15000) fun permissionChangeWithUndeletableStagingFileStillResumesListenerAndStops() = runBlocking {
+        val current = host()
+        current.access.setPermission(McpFeature.TRANSFER_UPLOAD_BEGIN, McpPermission.READ_WRITE)
+        current.access.setPermission(McpFeature.IMAGES_LIST, McpPermission.READ_ONLY)
+        kotlinx.coroutines.withTimeout(3000) { current.cleaningUp.first { !it } }
+        current.start()
+        val port = current.access.currentSettings().port
+        fun call(name: String, args: String = "{}"): org.json.JSONObject {
+            val rpc = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$name","arguments":$args}}"""
+            val (status, body) = post(port, rpc)
+            assertEquals(200, status)
+            return org.json.JSONObject(body)
+        }
+        val args = """{"size":1,"sha256":"${"0".repeat(64)}","acknowledged":true}"""
+        val content = call("transfer_upload_begin", args).getJSONObject("result").getJSONArray("content")
+        val transferId = org.json.JSONObject(content.getJSONObject(0).getString("text")).getString("transferId")
+        val file = File(accessFile.parentFile, "transfers/$transferId.part")
+        assertTrue(file.delete())
+        assertTrue(file.mkdir())
+        File(file, "unrelated").writeText("do not delete")
+        current.access.setPermission(McpFeature.TRANSFER_UPLOAD_BEGIN, McpPermission.OFF)
+        kotlinx.coroutines.withTimeout(3000) { current.cleaningUp.first { !it } }
+        assertTrue(current.running.value)
+        assertTrue(call("transfer_upload_begin", args).has("error"))
+        assertFalse(call("images_list").getJSONObject("result").getBoolean("isError"))
+        assertTrue(engine.logEntries.value.any { it.message == "MCP transfer cleanup incomplete" })
+        current.stop()
+        kotlinx.coroutines.withTimeout(3000) { current.cleaningUp.first { !it } }
+        assertFalse(current.needsForeground())
+        assertTrue(File(file, "unrelated").isFile)
+    }
+
     @Test fun manualStopDisablesAutoStartForTheNextAppOpen() = runBlocking {
         val first = host()
         first.access.setAutoStartOnOpen(true)

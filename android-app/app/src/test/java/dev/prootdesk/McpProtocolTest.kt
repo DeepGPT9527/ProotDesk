@@ -25,10 +25,10 @@ class McpProtocolTest {
     @Test fun openingShellReportsKnownReasonsWithoutIncludingExceptionDetails() {
         val f = McpFakeFixture(McpFeature.TERMINAL_OPEN, McpOperation.WRITE)
         f.store.setPermission(f.feature, McpPermission.READ_WRITE)
-        fun invoke(failure: Exception): String {
-            val tool = McpTool("terminal_open", "Fixture", f.feature, McpOperation.WRITE, f.schema) { throw failure }
+        fun invoke(failure: Exception, name: String = "terminal_open"): String {
+            val tool = McpTool(name, "Fixture", f.feature, McpOperation.WRITE, f.schema) { throw failure }
             val dispatcher = McpDispatcher(f.store, listOf(tool))
-            val text = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"terminal_open"}}"""
+            val text = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$name"}}"""
             val response = dispatcher.handle(f.request(text), f.guard) { text.toByteArray() }
             val result = JSONObject(response.body).getJSONObject("result")
             assertTrue(result.getBoolean("isError"))
@@ -37,6 +37,10 @@ class McpProtocolTest {
         }
         for (problem in ShellProblem.entries) {
             assertEquals(problem.description, invoke(ShellUnavailable(problem, Exception("private-path"))))
+        }
+        for (name in listOf("terminal_open", "terminal_exec", "files_list", "container_config_write", "container_start")) {
+            assertTrue(invoke(MappingSourceUnavailable("private-path"), name).contains("Restore the original"))
+            assertTrue(invoke(IllegalStateException("private-path", MappingSourceUnavailable("private-path")), name).contains("Edit configuration"))
         }
         assertTrue(invoke(IllegalArgumentException("private-path")).startsWith("Engine operation failed"))
     }
@@ -86,6 +90,39 @@ class McpProtocolTest {
         f.store.configureListener(9108, true)
         assertEquals(200, f.send(extra = mapOf("host" to "192.168.5.10:9108")).status)
         assertEquals(403, f.send(extra = mapOf("host" to "192.168.5.11:9108")).status)
+    }
+    @Test fun networkLossRejectsLanBeforeReadingBodyAndLoopbackSurvives() {
+        val f = fixture()
+        f.store.configureListener(9108, true)
+        var offline = true
+        val guard = McpHttpGuard(f.store) {
+            if (offline) throw java.net.SocketException("private network detail")
+            setOf("192.168.5.10")
+        }
+        val rpc = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fixture"}}"""
+        fun send(host: String) = f.dispatcher.handle(f.request(rpc, mapOf("host" to host)), guard) {
+            f.bodies.incrementAndGet(); rpc.toByteArray()
+        }
+        val failed = send("192.168.5.10:9108")
+        assertEquals(503, failed.status)
+        assertFalse(failed.body.contains("private"))
+        assertEquals(0, f.bodies.get())
+        assertEquals(0, f.dispatcher.activeCalls)
+        assertEquals(200, send("127.0.0.1:9108").status)
+        offline = false
+        assertEquals(200, send("192.168.5.10:9108").status)
+        assertEquals(2, f.effects.get())
+    }
+    @Test fun journalFailureDoesNotTurnCommittedActionIntoARetryOrLeakDetails() {
+        val f = fixture()
+        val rpc = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fixture"}}"""
+        val dispatcher = McpDispatcher(f.store, listOf(f.tool), audit = { throw java.io.IOException("private") })
+        val response = dispatcher.handle(f.request(rpc), f.guard) { rpc.toByteArray() }
+        assertEquals(200, response.status)
+        assertFalse(response.body.contains("private"))
+        assertFalse(JSONObject(response.body).getJSONObject("result").getBoolean("isError"))
+        assertEquals(1, f.effects.get())
+        assertEquals(0, dispatcher.activeCalls)
     }
     @Test fun oversizedRejectedBeforeBody() { val f = fixture(); assertEquals(413, f.send(extra = mapOf("content-length" to (MCP_MAX_BODY + 1).toString())).status); assertEquals(0, f.bodies.get()) }
     @Test fun contentLengthAndTypeRequired() { val f = fixture(); assertEquals(411, f.send(extra = mapOf("content-length" to "")).status); assertEquals(415, f.send(extra = mapOf("content-type" to "text/plain")).status); assertEquals(0, f.bodies.get()) }

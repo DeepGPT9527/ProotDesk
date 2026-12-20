@@ -11,6 +11,7 @@ internal class BrowserFileFailure(val hint: Int) : IllegalStateException("Contai
 internal fun browserFileFailure(message: String) = BrowserFileFailure(fileErrorHint(IllegalStateException(message)))
 
 internal fun fileErrorHint(error: Exception): Int {
+    if (error is MappingSourceUnavailable) return R.string.mapping_unavailable
     if (error is BrowserFileFailure) return error.hint
     val detail = error.message.orEmpty()
     fun has(vararg terms: String) = terms.any { detail.contains(it, ignoreCase = true) }

@@ -4,7 +4,7 @@
     <string name="mcp_tool_desc_images_list">列出已完成导入或拉取的 ARM64 镜像。</string>
     <string name="mcp_tool_desc_image_defaults">查看镜像的入口程序、默认命令、环境变量和工作目录。覆盖命令不会替换入口程序；端口仅作记录，不做转发。环境变量可能含敏感信息。</string>
     <string name="mcp_tool_desc_image_remove">删除未被引用的镜像。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>
-    <string name="mcp_tool_desc_image_refresh_metadata">刷新已保存的镜像元数据。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>
+    <string name="mcp_tool_desc_image_refresh_metadata">刷新镜像元数据。明确确认来源后，可将旧归档镜像标记为离线刷新。需读写权限和明确确认，取消无法撤销已生效的修改。</string>
     <string name="mcp_tool_desc_containers_list">列出容器及其运行状态。</string>
     <string name="mcp_tool_desc_container_create">提交异步创建任务，容器创建后不会自动启动。支持命令、环境变量、工作目录、应用管理的映射和持久卷，保留镜像入口。容器共享手机网络，端口记录不提供转发。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>
     <string name="mcp_tool_desc_container_create_tasks">查看创建任务、状态和容器 ID。取消中需等待清理；清理未完成或任务中断时，重试前请检查容器和本机日志。不会自动重试或删除。</string>
@@ -13,6 +13,8 @@
     <string name="mcp_tool_desc_container_stop">停止容器及其终端会话。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>
     <string name="mcp_tool_desc_container_restart">先停止容器，再启动。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>
     <string name="mcp_tool_desc_container_remove">停止容器并删除其根文件系统；保留数据卷和映射来源。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>
+    <string name="mcp_tool_desc_container_backup">备份已停止容器的根文件系统、配置以及卷和映射中的全部数据。归档未经加密，可能含凭据等敏感信息。查看进度和下载归档需分别授权。</string>
+    <string name="mcp_tool_desc_container_restore">使用已通过大小和 SHA-256 校验的上传句柄，从可信备份恢复为独立的新容器，数据单独保存，默认停止。需读写权限和明确确认。取消无法撤销已完成的恢复。</string>
     <string name="mcp_tool_desc_container_defaults">查看镜像默认值与容器覆盖后的有效配置，其中环境变量可能含敏感信息。覆盖在进程启动时应用，端口记录不提供转发。</string>
     <string name="mcp_tool_desc_container_config_read">查看已保存的命令、环境变量、工作目录、端口和映射，不是运行进程的快照。配置在下次启动时生效；端口记录不提供转发或隔离。</string>
     <string name="mcp_tool_desc_container_config_write">替换已保存的配置，保留镜像入口；环境变量与默认值合并，留空的工作目录继承默认值。下次启动生效；修改运行中容器需确认重启，已停止的容器保持停止。映射来源仅限应用管理，端口记录不提供转发。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>
@@ -52,8 +54,8 @@
     <string name="mcp_tool_desc_transfer_upload_begin">开始上传到应用私有区。单个文件最多 512 MiB，总计 1 GiB，最多同时保留 4 个传输。空闲 15 分钟后过期。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>
     <string name="mcp_tool_desc_transfer_upload_append">在当前准确的字节位置追加最多 256 KiB。重复提交同一位置会被拒绝。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>
     <string name="mcp_tool_desc_transfer_status">仅查看私有传输的进度、状态和摘要，不返回凭据、文件 URI 或手机路径。</string>
-    <string name="mcp_tool_desc_transfer_read">分段读取已完成的导出文件，每次最多 256 KiB。未完成的文件无法下载。</string>
-    <string name="mcp_tool_desc_transfer_remove">取消归档任务，关闭传输并删除临时文件。不会撤销已完成的镜像导入。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>
+    <string name="mcp_tool_desc_transfer_read">分块读取已导出的镜像或已完成的容器备份，每块最多 256 KiB。备份可能含凭据等敏感信息。</string>
+    <string name="mcp_tool_desc_transfer_remove">取消归档任务并删除该任务的私有传输文件。需读写权限和明确确认。取消无法撤销已完成的导入或恢复。</string>
     <string name="mcp_tool_desc_image_import">校验上传文件的大小及 SHA-256 后，异步导入镜像。可另行查看传输结果，不使用 Android 文件 URI。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>
     <string name="mcp_tool_desc_image_export">异步把镜像导出为大小受限的私有归档，不修改镜像或根文件系统。查询传输及读取归档需分别授权。</string>
     <string name="mcp_tool_desc_mapping_source_import">将已校验的上传文件导入应用专用映射目录，只接受相对路径，不覆盖已有文件。 需读写权限和明确确认；取消无法撤销已生效的修改。</string>

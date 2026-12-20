@@ -244,9 +244,21 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
     var error by remember(engine, objectId) { mutableStateOf<String?>(null) }
     var pendingRestart by remember(engine, objectId) { mutableStateOf<EditorOverrides?>(null) }
     var removeMount by remember(engine, objectId) { mutableStateOf<EditorMountRow?>(null) }
+    var repaired by remember(engine, objectId) { mutableStateOf(false) }
     val current = container?.let { c -> containers.find { it.id == c.id } }
     val transition = current?.state == Status.STARTING || current?.state == Status.STOPPING
     val missing = container != null && current == null
+    val staleMounts = current != null && seed != null && current.mounts != seed?.originalMounts
+
+    fun reload() {
+        pendingRestart = null; removeMount = null
+        seed = null; wasEditing = false; retry++
+    }
+
+    // An in-flight repair can finish during rotation. Never save a stale binding over its replacement.
+    LaunchedEffect(current?.mounts, saving) {
+        if (staleMounts && !saving && !draft.dirty()) reload()
+    }
 
     LaunchedEffect(engine, objectId, retry) {
         if (seed != null) return@LaunchedEffect
@@ -274,8 +286,12 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
 
     fun save(values: EditorOverrides, restartApproved: Boolean) {
         if (saving) return
+        val original = seed?.originalMounts ?: return
         val latest = container?.let { c -> engine.containers.value.find { it.id == c.id } }
         if (container != null && latest == null) { error = "容器已不存在，不能保存"; return }
+        if (latest != null && latest.mounts != original) {
+            pendingRestart = null; error = context.getString(R.string.mapping_stale); return
+        }
         if (latest?.state == Status.STARTING || latest?.state == Status.STOPPING) {
             error = "正在启动或停止，请等待状态稳定后保存"; return
         }
@@ -292,7 +308,8 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
                         check(state != Status.STARTING && state != Status.STOPPING)
                         check(state != Status.RUNNING || restartApproved)
                         engine.editAndRestart(container.id, values.cmd, values.env, values.workdir,
-                            values.ports, values.mounts, restart = state == Status.RUNNING && restartApproved, name = values.name)
+                            values.ports, values.mounts, restart = state == Status.RUNNING && restartApproved, name = values.name,
+                            expectedMounts = original)
                         container.id
                     } else {
                         val imageId = image?.id ?: throw IllegalStateException("未选择镜像")
@@ -303,7 +320,8 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 withContext(Dispatchers.IO) { engine.clientEvent("保存配置失败：${e.javaClass.simpleName}", true) }
-                error = "保存失败（${e.javaClass.simpleName}）。请检查目录、挂载及运行状态；编辑失败会恢复旧配置，数据内容不自动回退。"
+                error = if (e is MappingSourceUnavailable) context.getString(R.string.mapping_unavailable)
+                else "保存失败（${e.javaClass.simpleName}）。请检查目录、挂载及运行状态；编辑失败会恢复旧配置，数据内容不自动回退。"
                 return@launch
             } finally { saving = false }
             if (drafts.config === draft) drafts.config = null
@@ -325,6 +343,7 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
     FullScreenPage(title = if (container == null) "创建容器" else "编辑容器配置", subtitle = container?.image ?: image?.reference.orEmpty(),
         onBack = close, backIcon = DsIcons.X, backDescription = "取消并关闭", progress = saving,
         bottomBar = {
+            if (staleMounts && !saving) Callout(context.getString(R.string.mapping_stale), tone = Tone.Warn)
             error?.let { Callout(it, Modifier.padding(bottom = 8.dp), tone = Tone.Danger) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DsButton("取消", close, Modifier.weight(1f), kind = ButtonKind.Outline, enabled = !saving)
@@ -334,7 +353,7 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
                         val values = EditorInput.overrides(initial, name, cmd, env, workdir, ports, mounts.map { it.request })
                         error = null; save(values, restartApproved = false)
                     } catch (e: IllegalArgumentException) { error = e.message ?: "配置输入无效" }
-                }, Modifier.weight(2f), icon = DsIcons.Check, busy = saving, enabled = seed != null && !transition && !missing)
+                }, Modifier.weight(2f), icon = DsIcons.Check, busy = saving, enabled = seed != null && !transition && !missing && !staleMounts)
             }
         }) {
         val loaded = seed
@@ -350,6 +369,24 @@ fun ConfigurationEditor(engine: Engine, image: ImageRecord?, container: Containe
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Ds.gutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (current != null || transition || missing) item(key = "state") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (repaired) Callout(context.getString(R.string.mapping_repaired), tone = Tone.Ok, onDismiss = { repaired = false })
+                        if (current != null && current.mounts.any { it.sourceKind == MountSource.WORKSPACE }) {
+                            MappingRepairPanel(engine, current, draft.dirty(), saving || staleMounts) { action ->
+                                if (!saving && !draft.dirty()) {
+                                    saving = true; error = null; repaired = false
+                                    scope.launch {
+                                        try {
+                                            engine.repairMapping(current.id, action.old, action.replacement)
+                                            repaired = true
+                                            reload()
+                                        } catch (e: Exception) {
+                                            if (e is CancellationException) throw e
+                                            error = context.getString(R.string.mapping_repair_failed)
+                                        } finally { saving = false }
+                                    }
+                                }
+                            }
+                        }
                         if (current != null && !transition) {
                             DsButton("载入上次启动配置", {
                                 saving = true

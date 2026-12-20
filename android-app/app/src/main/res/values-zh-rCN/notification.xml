@@ -4,6 +4,7 @@
     <string name="notification_title">ProotDesk 正在工作</string>
     <string name="notification_stop">停止容器和 MCP</string>
     <string name="notification_expanded">%1$s\n操作“%2$s”会停止容器进程及会话、关闭 MCP 监听并收尾其请求，不会暂停 Engine 镜像拉取、容器创建或升级任务。</string>
+    <string name="notification_document_transfer">正在备份或恢复容器</string>
     <string name="notification_shared_network">共享手机网络</string>
     <plurals name="notification_running">
         <item quantity="other">运行容器 %1$d</item>

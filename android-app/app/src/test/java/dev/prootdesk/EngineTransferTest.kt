@@ -37,11 +37,12 @@ class EngineTransferTest {
         override fun getApplicationInfo() = info
         override fun getApplicationContext(): Context = this
     }
-    private class P(exit: Int? = null) : Process() {
+    private var unpackError: String? = null
+    private class P(exit: Int? = null, private val event: String = "fixture core") : Process() {
         private val done = CountDownLatch(1); private var code = 0
         init { if (exit != null) finish(exit) }
         fun finish(exit: Int) { code = exit; done.countDown() }
-        override fun getInputStream(): InputStream = ByteArrayInputStream("fixture core\n".toByteArray())
+        override fun getInputStream(): InputStream = ByteArrayInputStream("$event\n".toByteArray())
         override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
         override fun waitFor(): Int { done.await(); return code }
@@ -59,6 +60,7 @@ class EngineTransferTest {
         builders.add(pb); val a = pb.command()
         return when (a[1]) {
             "container-restore" -> {
+                unpackError?.let { return P(1, JSONObject().put("stage", "error").put("message", it).toString()) }
                 val root = File(a[3])
                 image(root, "alpine:latest")
                 File(root, "mounts/0").mkdirs()
@@ -117,6 +119,45 @@ class EngineTransferTest {
         assertTrue(engine.images.value.isEmpty())
         assertTrue(runCatching { engine.restoreContainer(uri, "copy") }.isFailure)
         assertTrue(File(home, "transfers").list()!!.isEmpty())
+    }
+
+    @Test fun pickerRestoreResolvesAndroidUserAliasForBothCorePaths() = runBlocking {
+        engine.shutdown()
+        val data = temp.newFolder()
+        val real = File(data, "data").apply { mkdir() }
+        val user = File(data, "user").apply { mkdir() }
+        Files.createSymbolicLink(File(user, "0").toPath(), real.toPath())
+        val files = File(user, "0/dev.prootdesk.beta/files").apply { mkdirs() }
+        val native = temp.newFolder()
+        File(native, "libtalloc.so").writeText("fixture")
+        engine = Engine(C(files, temp.newFolder(), native), ::launch) {}
+        engine.uriInput = { ByteArrayInputStream(imageBytes) }
+
+        val id = engine.restoreContainer(uri, "alias-copy")
+        val args = builders.single { it.command()[1] == "container-restore" }.command()
+        val work = File(real, "dev.prootdesk.beta/files/transfers/restore-$id")
+        assertEquals(File(work, "backup").canonicalPath, args[2])
+        assertEquals(File(work, "payload").canonicalPath, args[3])
+        assertEquals("image default config", File(files, "containers/$id/rootfs/etc/config").readText())
+        assertFalse(work.exists())
+    }
+
+    @Test fun unpackFailuresPreserveCategoryWithoutLoggingProviderPathsAndCanRetry() = runBlocking {
+        for ((reason, expected) in listOf("no space left on device" to R.string.files_space,
+            "permission denied" to R.string.files_denied, "invalid archive" to R.string.files_unknown)) {
+            unpackError = "/provider-private/token-hidden: $reason"
+            val e = runCatching { engine.restoreContainer(uri, "restore") }.exceptionOrNull()
+            assertTrue(e is BrowserFileFailure)
+            assertEquals(expected, fileErrorHint(e as BrowserFileFailure))
+            assertFalse(engine.taskLog.value.contains("provider-private"))
+            assertTrue(engine.logEntries.value.none { "provider-private" in it.message })
+            assertTrue(engine.containers.value.isEmpty())
+            assertTrue(engine.restoreReviews.value.isEmpty())
+            assertEquals(0, engine.activityCount())
+        }
+        unpackError = null
+        val id = engine.restoreContainer(uri, "restore")
+        assertEquals(id, engine.containers.value.single().id)
     }
 
     @Test fun cancelledRestoreLeavesNoContainerOrData() = runBlocking {
@@ -261,6 +302,94 @@ class EngineTransferTest {
         assertEquals("image default config", File(home, "containers/$id/rootfs/etc/config").readText())
         assertTrue(builders.any { it.command().getOrNull(1) == "mount-init" && it.command().last() == "file" })
     }
+    @Test fun repairChangesOnlyTheSelectedBindingAndLeavesOtherContainersAndSourcesIntact() = runBlocking {
+        val image = engine.pull("fixture:latest")
+        val file = VolumeMount("", "/etc/config", MountSource.WORKSPACE, "config", MountKind.FILE)
+        val folder = VolumeMount("", "/work", MountSource.WORKSPACE, "work")
+        val id = engine.create(image, "mapped", env = mapOf("DEMO" to "yes"),
+            mounts = listOf(file.request(), folder.request(), MountRequest("/db", copyInitial = false)))
+        val other = engine.create(image, "other", mounts = listOf(file.request()))
+        val volume = engine.configuredMounts(id).last()
+        val source = File(engine.mappingRootPath, "config")
+        assertTrue(source.delete())
+        val wrong = File(engine.mappingRootPath, "work")
+        assertTrue(wrong.delete())
+        wrong.writeText("wrong kind, keep me")
+        val restored = File(engine.mappingRootPath, "restored").apply { writeText("settings") }
+        assertEquals(listOf(file, folder), engine.unavailableMappings(id))
+        engine.repairMapping(id, file, "restored")
+        assertEquals(listOf(folder), engine.unavailableMappings(id))
+        assertEquals(listOf(file), engine.unavailableMappings(other))
+        assertTrue(runCatching { engine.repairMapping(id, file, null) }.isFailure)
+        engine.repairMapping(id, folder, null)
+        assertEquals(listOf(file.copy(sourcePath = "restored"), volume), engine.configuredMounts(id))
+        assertTrue(engine.unavailableMappings(id).isEmpty())
+        assertEquals("yes", engine.editable(id).getJSONObject("env").getString("DEMO"))
+        assertEquals("wrong kind, keep me", wrong.readText())
+        assertEquals("settings", restored.readText())
+        assertFalse(source.exists())
+        assertEquals("image default config", File(home, "containers/$id/rootfs/etc/config").readText())
+        assertEquals(Status.STOPPED, engine.containers.value.single { it.id == id }.state)
+    }
+
+    @Test fun repairingOrEditingAMissingMappingDoesNotStopARunningContainer() = runBlocking {
+        val image = engine.pull("fixture:latest")
+        val old = VolumeMount("", "/etc/config", MountSource.WORKSPACE, "config", MountKind.FILE)
+        val requests = listOf(old.request())
+        val id = engine.create(image, "mapped", mounts = requests)
+        engine.start(id)
+        val process = all.last()
+        val file = File(engine.mappingRootPath, "config")
+        assertTrue(file.delete())
+        assertTrue(runCatching { engine.repairMapping(id, old, null) }.isFailure)
+        assertTrue(runCatching { engine.editAndRestart(id, null, emptyMap(), "/", null, requests, true) }.isFailure)
+        assertTrue(process.isAlive)
+        assertEquals(Status.RUNNING, engine.containers.value.single().state)
+        assertFalse(file.exists())
+        engine.stop(id)
+        engine.repairMapping(id, old, null)
+        assertTrue(engine.configuredMounts(id).isEmpty())
+    }
+
+    @Test fun repairRequiresAnExistingSafeSourceAndRejectsStaleDecisions() = runBlocking {
+        val image = engine.pull("fixture:latest")
+        val old = VolumeMount("", "/etc/config", MountSource.WORKSPACE, "config", MountKind.FILE)
+        val id = engine.create(image, "mapped", mounts = listOf(old.request()))
+        val original = File(engine.mappingRootPath, "config")
+        assertTrue(original.delete())
+        val outside = temp.newFile().apply { writeText("kept") }
+        Files.createSymbolicLink(original.toPath(), outside.toPath())
+        Files.createSymbolicLink(File(engine.mappingRootPath, "other").toPath(), outside.toPath())
+        assertEquals(listOf(old), engine.unavailableMappings(id))
+        for (replacement in listOf("config", "other", "missing/file", "..", ".")) {
+            assertTrue(runCatching { engine.repairMapping(id, old, replacement) }.isFailure)
+        }
+        assertFalse(File(engine.mappingRootPath, "missing").exists())
+        assertEquals("kept", outside.readText())
+        assertTrue(original.delete())
+        original.writeText("now available")
+        File(engine.mappingRootPath, "new").writeText("new")
+        assertTrue(runCatching { engine.repairMapping(id, old, "new") }.isFailure)
+        assertTrue(runCatching { engine.repairMapping(id, old, null) }.isFailure)
+        assertEquals(listOf(old), engine.configuredMounts(id))
+        assertEquals("now available", original.readText())
+    }
+
+    @Test fun staleEditorCannotRecreateADetachedSourceAfterRepair() = runBlocking {
+        val image = engine.pull("fixture:latest")
+        val old = VolumeMount("", "/data", MountSource.WORKSPACE, "data")
+        val id = engine.create(image, "mapped", mounts = listOf(old.request()))
+        val original = engine.configuredMounts(id)
+        val file = File(engine.mappingRootPath, "data")
+        assertTrue(file.delete())
+        engine.repairMapping(id, old, null)
+        assertTrue(runCatching {
+            engine.editAndRestart(id, null, emptyMap(), "/", null, listOf(old.request()), false, expectedMounts = original)
+        }.isFailure)
+        assertFalse(file.exists())
+        assertTrue(engine.configuredMounts(id).isEmpty())
+    }
+
     @Test fun missingPreviousWorkspaceSourceIsNotRecreatedAsEmpty() = runBlocking {
         val image = engine.pull("fixture:latest"); engine.createMappingSource("config", MountKind.FILE)
         val requests = listOf(MountRequest("/etc/config", copyInitial = false, sourceKind = MountSource.WORKSPACE, sourcePath = "config", kind = MountKind.FILE))

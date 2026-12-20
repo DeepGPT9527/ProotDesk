@@ -85,6 +85,25 @@ func processStopRequested(control string) (bool, error) {
 	return string(b) == "stop\n", nil
 }
 
+// This optional marker is only used for on-demand statistics. A missing
+// marker must never prevent startup or change the stop protocol.
+func publishSupervisorPID(control string) func() {
+	if !strings.HasSuffix(control, ".control") {
+		return func() {}
+	}
+	path := control + ".pid"
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return func() {}
+	}
+	_, err = f.WriteString(strconv.Itoa(os.Getpid()))
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		_ = os.Remove(path)
+		return func() {}
+	}
+	return func() { _ = os.Remove(path) }
+}
+
 func processRun(control string, argv []string, input *os.File, output, stderr io.Writer) (int, error) {
 	if len(argv) == 0 || argv[0] == "" {
 		return 1, errors.New("process program is required")
@@ -116,6 +135,7 @@ func processRun(control string, argv []string, input *os.File, output, stderr io
 		return 1, fmt.Errorf("start supervised process: %w", err)
 	}
 	defer cmd.Process.Release()
+	defer publishSupervisorPID(control)()
 	root := cmd.Process.Pid
 	parent := os.Getpid()
 	var stopping time.Time

@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -191,6 +192,9 @@ fun LogsPanel(engine: Engine, containers: List<ContainerRecord>, selected: Strin
             )
             DsField(keyword, { keyword = it }, label = "搜索消息", placeholder = "关键字（不区分大小写）", singleLine = true)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DsButton(stringResource(if (level == "ERROR") R.string.logs_all_levels else R.string.logs_errors_only),
+                    { level = if (level == "ERROR") "ALL" else "ERROR" },
+                    kind = if (level == "ERROR") ButtonKind.Tonal else ButtonKind.Outline, compact = true)
                 LogChoice("条数", limit, listOf("100" to "最近 100", "200" to "最近 200", "500" to "最近 500（内存最多 400）", "1000" to "最近 1000（内存最多 400）"), { limit = it })
                 LogChoice("时间", timeOptions.first { it.first == timeRange }.second, timeOptions, { timeRange = it })
                 LogChoice("级别", level.takeUnless { it == "ALL" } ?: "全部", levelOptions, { level = it })
@@ -215,7 +219,7 @@ fun LogsPanel(engine: Engine, containers: List<ContainerRecord>, selected: Strin
                 "样本时间 ${format.format(Date(availableEntries.minOf { it.at }))} 至 ${format.format(Date(availableEntries.maxOf { it.at }))}"
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Hint("${if (follow) "跟随中" else "已暂停"} · 命中 ${query.matchedCount} 条 · 显示 ${rows.size} 条", Modifier.weight(1f))
-                DiagnosticExport(entries, containers, onError)
+                DiagnosticExport(entries, containers, rows, engine.crashRecovery.latest, onError)
                 HelpButton("日志范围", "$queryStatus\n$availableRange\n查询仅覆盖内存快照。启动时最多读取 JSONL 尾部 512 KiB，暂停后固定当前样本。")
             }
             val muted = colors.textMuted; val danger = colors.danger; val warn = colors.warn; val accent = colors.accent

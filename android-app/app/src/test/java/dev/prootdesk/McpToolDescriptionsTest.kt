@@ -51,12 +51,14 @@ class McpToolDescriptionsTest {
 
     @Test fun registeredToolsHaveDistinctResourcesInBothLanguages() {
         val expected = registry.tools.map { "mcp_tool_desc_${it.name}" }.toSet()
-        assertEquals(56, expected.size)
+        assertEquals(58, expected.size)
         val en = strings("values")
         val zh = strings("values-zh-rCN")
         val fallback = "mcp_tool_desc_unknown"
         assertEquals(expected + fallback, en.keys)
         assertEquals(en.keys, zh.keys)
+        assertTrue(en.getValue("mcp_tool_desc_container_backup").contains("sensitive data"))
+        assertTrue(zh.getValue("mcp_tool_desc_container_backup").contains("敏感信息"))
         val han = Regex("\\p{IsHan}")
         for (key in en.keys) {
             assertTrue(key, en.getValue(key).isNotBlank())
@@ -80,19 +82,19 @@ class McpToolDescriptionsTest {
 
     @Test fun presetsRespectSharedFeaturesAndNeverGrantWritesInReadMode() {
         val rows = permissionRows(registry.tools)
-        assertEquals(54, rows.size)
+        assertEquals(56, rows.size)
         assertEquals(McpFeature.entries.toSet(), rows.map { it.feature }.toSet())
         val group = rows.single { it.feature == McpFeature.CONTAINER_CREATE }
         assertEquals(3, group.tools.size)
         val store = McpAccessStore()
         val all = McpPermissionPlan(store.currentSettings(), "all", rows, McpPermission.READ_WRITE)
         assertEquals(0, all.before)
-        assertEquals(56, all.after)
-        assertEquals(34, all.writes)
+        assertEquals(58, all.after)
+        assertEquals(35, all.writes)
         assertTrue(store.applyPermissions(all.expected, all.changes))
         val read = McpPermissionPlan(store.currentSettings(), "all", rows, McpPermission.READ_ONLY)
-        assertEquals(56, read.before)
-        assertEquals(22, read.after)
+        assertEquals(58, read.before)
+        assertEquals(23, read.after)
         assertEquals(0, read.writes)
         assertTrue(store.applyPermissions(read.expected, read.changes))
         for (tool in registry.tools) {
@@ -100,6 +102,8 @@ class McpToolDescriptionsTest {
             assertEquals(R.string::class.java.getField("tool_title_${tool.name}").getInt(null), mcpToolTitleRes(tool.name))
         }
         assertEquals(McpPermission.READ_ONLY, group.mode(store.currentSettings()))
+        assertTrue(store.permits(McpFeature.CONTAINER_BACKUP, McpOperation.READ))
+        assertFalse(store.permits(McpFeature.CONTAINER_RESTORE, McpOperation.WRITE))
         val off = McpPermissionPlan(store.currentSettings(), "all", rows, McpPermission.OFF)
         assertEquals(0, off.after)
         assertTrue(store.applyPermissions(off.expected, off.changes))
@@ -114,7 +118,7 @@ class McpToolDescriptionsTest {
         var notifications = 0
         store.onChanged { notifications++ }
         val all = McpPermissionPlan(store.currentSettings(), "all", rows, McpPermission.READ_WRITE)
-        assertEquals(56, all.before)
+        assertEquals(58, all.before)
         assertEquals(all.before, all.after)
         assertTrue(all.changes.isEmpty())
         assertFalse(store.applyPermissions(all.expected, all.changes))

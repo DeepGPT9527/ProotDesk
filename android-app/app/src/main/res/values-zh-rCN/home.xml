@@ -79,4 +79,10 @@
     <plurals name="home_available">
         <item quantity="other">本机已有 %1$d 个镜像，选一个创建容器。</item>
     </plurals>
+    <string name="home_archive_source">确认来源</string>
+    <string name="home_archive_title">从归档导入的镜像？</string>
+    <string name="home_archive_warning">仅当你确认此镜像来自 Docker 或 OCI 归档时继续。此操作将永久改为离线刷新镜像大小，保留摘要、启动配置和容器。若是从仓库拉取或不确定来源，请取消。</string>
+    <string name="home_archive_confirm">标记为导入</string>
+    <string name="home_archive_done">已保存镜像来源并刷新大小</string>
+    <string name="home_archive_changed">镜像或来源已变化，请重新核对镜像列表。</string>
 </resources>

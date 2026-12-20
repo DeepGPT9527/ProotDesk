@@ -1,4 +1,4 @@
-# Native terminal · 0.0.1
+# Native terminal · 0.0.3
 
 ## Using the terminal
 
@@ -7,6 +7,18 @@ Start a container, open its terminal and select a shell installed in the image, 
 Use **Send** to submit the draft as a line with a trailing carriage return. Echo comes from the guest. **The input field is always visible, even when a program disables echo. Never type a password here.** To end a shell, use `exit` or close its session. Leaving the page does not stop the container. Use Logs → exec for non-interactive commands.
 
 An acknowledgement confirms bytes written to the PTY. Check the shell output for the command result. On timeout, the effect is unknown and the app does not automatically resend input. Check the session and the affected data before deciding whether to retry. [MCP clients](MCP.md#terminal-and-file-limits) use separate tools to send input, read output and resize the PTY.
+
+## Input and recovery
+
+ProotDesk asks the keyboard to disable autocorrection and capitalization. Finish selecting a candidate before sending composed text. Hardware Enter and the on-screen Enter key submit a nonempty draft. With no draft they send a carriage return. The IME Send button submits a nonempty draft only. While waiting for a receipt, you can type the next line. Enter stays blocked until the receipt arrives or fails.
+
+With a draft, Left, Right, Home and End move the local cursor. Otherwise they go to the PTY. Up, Down, Tab, Esc and Ctrl-C/D/L are shell controls. On a physical keyboard, Ctrl-C with a text selection keeps its usual copy behavior. The symbol keys insert at the cursor or replace the selected text. They never send a command.
+
+Each session has a separate input queue, draft and output offset. **Resume reading output** retries from the last accepted offset and never reruns input. If a session ends, check the exit code or reported error and switch sessions or start a new one. A failed acknowledgement restores the line unless you have started editing another draft. Use **Copy draft** or **Copy unconfirmed line** to recover text manually while it is available. These actions copy plain text to the Android clipboard. Verify the effect of the earlier input before reusing it. Drafts are memory-only and do not survive engine shutdown, history eviction or process death.
+
+When you close a session or stop its container, ProotDesk allows up to one second for the reader to finish processing output and the exit event after the wrapper stops. This prevents Android from interrupting a pending read during normal cleanup. Cleanup still has a deadline. A protocol failure can leave the session in `ERROR` even if the child exited with code 0.
+
+[TerminalInteractionTest](../android-app/app/src/test/java/dev/prootdesk/TerminalInteractionTest.kt) covers physical keys, independent queues, cancellation and recovery of an unconfirmed line alongside newer edits. Check real keyboard composition, rotation, clipboard behavior and session interruption separately on a disposable container. Device results are tracked in [the acceptance checklist](TODO-ROUND4.md).
 
 ## Internal API
 
@@ -52,4 +64,4 @@ The shell decides how to interpret `0x04`. Android's `/system/bin/sh` (mksh) doe
 
 Earlier 0.4 tests used Linux PTYs and a Termux ARM64 environment. Those results and binary hashes describe historical builds only. For a new build, run `go test -count=1 -run '^TestTerminal' ./...` from `core-go`. The tests select `PROOTDESK_TEST_SHELL` if configured, otherwise `/system/bin/sh` when available or `/bin/sh`.
 
-Check the installed APK separately with disposable data. Verify shell interaction, input acknowledgements and timeout handling, output ordering across sessions, Ctrl-C, session close and process cleanup. Native PTY tests alone do not establish correct rendering, Android keyboard behavior or app lifecycle handling.
+The [round 14 device checks](ROUND14-REPORT.md) covered session cleanup on the 0.0.2 development APK. Check the 0.0.3 release APK separately with disposable data. Verify shell interaction, input acknowledgements and timeout handling, output ordering across sessions, Ctrl-C, session close and process cleanup. Native PTY tests alone do not establish correct rendering, Android keyboard behavior or app lifecycle handling.

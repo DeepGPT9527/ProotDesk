@@ -1,5 +1,7 @@
 # 0.0.2 开发阶段验收记录
 
+本文保留早期开发包的结果。正式版 0.0.2（20）见[发布验证记录](VALIDATION-0.0.2.md)。
+
 本次 SSH 验证使用 phase1-002 目录。Debug 包仍标记为 0.0.1（19），仅供开发测试。SHA-256 为 `bac03c7e6edcd6ca395459ebc77f42aadc78354779effb39c4baea8dc1f30b2c`。
 
 - 通过运行时文件校验、Go 测试、竞态检测、go vet、ARM64 核心重建及 Android Debug 构建。

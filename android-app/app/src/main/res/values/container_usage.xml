@@ -1,0 +1,13 @@
+<resources>
+    <string name="usage_title">Resource usage</string>
+    <string name="usage_close">Close</string>
+    <string name="usage_unknown">Unknown</string>
+    <string name="usage_waiting">Sampling…</string>
+    <string name="usage_cpu">CPU</string>
+    <string name="usage_memory">Resident memory (RSS)</string>
+    <string name="usage_processes">Live processes</string>
+    <string name="usage_stopped">The container is no longer running. Sampling stopped.</string>
+    <string name="usage_unavailable">Process data is unavailable or changed during sampling. The app will try again automatically.</string>
+    <string name="usage_interval">Updates about every 2 seconds while this window is in the foreground. CPU needs two samples.</string>
+    <string name="usage_notes">Estimates include visible processes for the container, commands and terminals. CPU can exceed 100 percent when several cores are busy. RSS counts shared pages once per process.</string>
+</resources>

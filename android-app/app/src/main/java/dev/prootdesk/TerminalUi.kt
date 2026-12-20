@@ -1,5 +1,9 @@
 package dev.prootdesk
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
@@ -35,11 +40,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -55,7 +62,6 @@ import dev.prootdesk.ui.DsIconButton
 import dev.prootdesk.ui.DsIcons
 import dev.prootdesk.ui.DsMenuItem
 import dev.prootdesk.ui.FullScreenPage
-import dev.prootdesk.ui.Hairline
 import dev.prootdesk.ui.Hint
 import dev.prootdesk.ui.Tone
 import kotlinx.coroutines.CancellationException
@@ -76,8 +82,6 @@ internal fun TerminalUi(engine: Engine, container: ContainerRecord, onDismiss: (
     var channelAttempt by remember(nativeState, container.id) { mutableIntStateOf(0) }
     val channelResult = remember(nativeState, container.id, channelAttempt) { acquireTerminalChannelSafely { nativeState.channel(container.id) } }
     val channel = channelResult.getOrNull()
-    val fallbackQueue = remember(nativeState, container.id) { TerminalInputQueue().apply { close() } }
-    val inputQueue = channel?.inputQueue ?: fallbackQueue
     val drafts = nativeState.drafts
     val binding = channel?.binding ?: remember(nativeState, container.id) { TerminalBinding() }
     val draftVersion by drafts.changes.collectAsStateWithLifecycle()
@@ -88,7 +92,7 @@ internal fun TerminalUi(engine: Engine, container: ContainerRecord, onDismiss: (
     var shellPreset by remember { mutableStateOf("/bin/sh") }
     var customShell by remember { mutableStateOf("") }
     var customShellEnabled by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember(container.id, selected) { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     var closeConfirm by remember { mutableStateOf<String?>(null) }
@@ -100,7 +104,7 @@ internal fun TerminalUi(engine: Engine, container: ContainerRecord, onDismiss: (
     var outputUnsupported by remember(selected) { mutableStateOf(false) }
     var outputBytes by remember(selected) { mutableStateOf(0L) }
     var follow by remember(selected) { mutableStateOf(TerminalFollow()) }
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val attachedId = selected
     var readFailed by remember(selected) { mutableStateOf(false) }
     var readAttempt by remember(selected) { mutableIntStateOf(0) }
     val connectionResult = remember(nativeState, selected, readAttempt) { selected?.let { id -> runCatching { nativeState.connection(id) } } }
@@ -108,6 +112,7 @@ internal fun TerminalUi(engine: Engine, container: ContainerRecord, onDismiss: (
     var sending by remember(selected) { mutableStateOf(false) }
     var field by remember(selected) { mutableStateOf(TextFieldValue()) }
     var draftNotice by remember(selected) { mutableStateOf<TerminalNotice?>(null) }
+    var unconfirmed by remember(selected) { mutableStateOf<String?>(null) }
     val current = rows.find { it.id == selected }
     val live = current?.state == "RUNNING"
     val boundSession by binding.boundSession.collectAsStateWithLifecycle()
@@ -120,18 +125,33 @@ internal fun TerminalUi(engine: Engine, container: ContainerRecord, onDismiss: (
         val draft = drafts.get(id)
         if (field.text != draft.text) field = TextFieldValue(draft.text, TextRange(draft.text.length))
         sending = draft.sending; draftNotice = draft.notice
+        unconfirmed = draft.unconfirmed
     }
     fun editDraft(value: TextFieldValue) {
-        val id = selected ?: return
-        if (!input.editable || binding.sessionId != id) return
+        val id = attachedId ?: return
+        if (!input.editable || selected != id || binding.sessionId != id) return
         val invalid = TerminalTextInput.problem(value.text)
         if (invalid == null) {
             if (value.text != field.text) drafts.edit(id, value.text)
+            if (value.composition == null && drafts.get(id).notice == TerminalNotice.COMPOSING) drafts.dismissNotice(id)
             field = value
         } else drafts.notice(id, invalid)
         syncDraft(id)
     }
+    fun copyText(text: String) {
+        try {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.page_terminal_title), text).apply {
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                }
+            })
+        } catch (_: RuntimeException) {
+            error = context.getString(R.string.term_copy_failed)
+        }
+    }
     fun failureDetail(e: Exception): String? = when (e) {
+        is MappingSourceUnavailable -> context.getString(R.string.mapping_unavailable)
         is ShellUnavailable -> context.getString(when (e.problem) {
             ShellProblem.MISSING -> R.string.term_shell_missing
             ShellProblem.NOT_EXECUTABLE -> R.string.term_shell_not_executable
@@ -183,18 +203,25 @@ internal fun TerminalUi(engine: Engine, container: ContainerRecord, onDismiss: (
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            if (binding.isCurrent(id, epoch)) { readFailed = true; report(e, context.getString(R.string.term_read_fail)) }
+            if (binding.isCurrent(id, epoch)) {
+                readFailed = true
+            }
         }
     }
 
     // Capture the reading position before queueing. Never let a previous attachment scroll this one.
     suspend fun sendToPty(id: String, text: String, epoch: Long, revision: Long) {
-        inputQueue.submit(id, text, epoch).await()
+        checkNotNull(channel).send(id, text, epoch)
         if (binding.isCurrent(id, epoch)) follow = follow.confirmed(revision, text)
     }
     fun submitInput() {
-        val id = selected ?: return
-        if (!input.canSend(field.text) || drafts.get(id).sending || binding.sessionId != id) return
+        val id = attachedId ?: return
+        if (!input.canSend(field.text) || selected != id || binding.sessionId != id || drafts.get(id).sending) return
+        if (field.composition != null) {
+            drafts.notice(id, TerminalNotice.COMPOSING)
+            syncDraft(id)
+            return
+        }
         TerminalTextInput.problem(field.text)?.let { drafts.notice(id, it); syncDraft(id); return }
         val epoch = binding.generation
         val revision = follow.revision
@@ -214,7 +241,8 @@ internal fun TerminalUi(engine: Engine, container: ContainerRecord, onDismiss: (
         }
     }
     fun sendControl(text: String) {
-        val id = selected
+        val id = attachedId
+        if (id != selected || binding.sessionId != id) return
         if (id == null || channel == null || !live || readFailed) { id?.let { drafts.notice(it, TerminalNotice.KEY_UNAVAILABLE); syncDraft(it) }; return }
         val epoch = binding.generation
         val revision = follow.revision
@@ -223,7 +251,23 @@ internal fun TerminalUi(engine: Engine, container: ContainerRecord, onDismiss: (
                 sendToPty(id, text, epoch, revision)
                 if (binding.isCurrent(id, epoch)) { drafts.notice(id, TerminalNotice.KEY_ACCEPTED); syncDraft(id) }
             }
-            catch (e: Exception) { if (e is CancellationException) throw e; if (binding.isCurrent(id, epoch)) { drafts.notice(id, TerminalNotice.KEY_UNKNOWN); syncDraft(id); report(e, context.getString(R.string.term_key_fail)) } }
+            catch (e: Exception) {
+                if (e is CancellationException) throw e
+                drafts.notice(id, TerminalNotice.KEY_UNKNOWN)
+                if (binding.isCurrent(id, epoch)) {
+                    syncDraft(id)
+                    report(e, context.getString(R.string.term_key_fail))
+                }
+            }
+        }
+    }
+    fun shortcut(key: String) {
+        if (key == "\r" && (sending || attachedId?.let { drafts.get(it).sending } == true)) return
+        when (terminalShortcut(key, field.text)) {
+            TerminalShortcut.SUBMIT -> submitInput()
+            TerminalShortcut.INSERT -> editDraft(insertTerminalSymbol(field, key))
+            TerminalShortcut.MOVE -> editDraft(moveTerminalCursor(field, key))
+            TerminalShortcut.CONTROL -> sendControl(key)
         }
     }
     fun openSession() {
@@ -255,71 +299,104 @@ internal fun TerminalUi(engine: Engine, container: ContainerRecord, onDismiss: (
             DsIconButton(DsIcons.Plus, context.getString(R.string.term_new), { newSession = true }, enabled = running && !opening)
             DsIconButton(DsIcons.X, context.getString(R.string.term_close), { closeConfirm = selected }, tint = colors.danger, enabled = current != null && current.state !in listOf("CLOSED", "CLOSING") && !closing)
         },
+        bottomBar = {
+            key(attachedId) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    terminalKeys.forEach { (label, key) ->
+                        KeyCap(label, enabled = input.editable && !(key == "\r" && sending)) { shortcut(key) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedTextField(field, { editDraft(it) },
+                        modifier = Modifier.weight(1f).semantics { contentDescription = context.getString(R.string.term_input_label) }
+                            .onPreviewKeyEvent { event ->
+                                val native = event.nativeKeyEvent
+                                val sequence = terminalHardwareKey(native.keyCode, native.isCtrlPressed,
+                                    native.isShiftPressed || native.isAltPressed || native.isMetaPressed, field)
+                                if (sequence == null || !input.editable) false
+                                else {
+                                    if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) shortcut(sequence)
+                                    true
+                                }
+                            },
+                        singleLine = true, enabled = input.editable,
+                        textStyle = Ds.mono.copy(color = colors.text), shape = Ds.controlShape,
+                        placeholder = { Text(context.getString(R.string.term_input_hint), color = colors.textMuted, style = Ds.mono) },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrect = false, imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { submitInput() }),
+                        colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = colors.sunken, unfocusedContainerColor = colors.sunken, disabledContainerColor = colors.sunken, focusedBorderColor = colors.accent, unfocusedBorderColor = colors.border, disabledBorderColor = colors.border, cursorColor = colors.accent))
+                    DsIconButton(DsIcons.CornerDownLeft, context.getString(R.string.term_send), { submitInput() }, enabled = input.canSend(field.text), tint = colors.accent)
+                }
+            }
+        },
     ) {
-        connectionResult?.exceptionOrNull()?.let { cause ->
-            Callout(context.getString(R.string.term_cache_error, JournalStore.sanitize(cause.message ?: context.getString(R.string.term_history)).take(180)), Modifier.padding(horizontal = 12.dp, vertical = 6.dp), tone = Tone.Danger)
-        }
-        channelResult.exceptionOrNull()?.let { cause ->
-            Callout(context.getString(R.string.term_channel_error, JournalStore.sanitize(cause.message ?: context.getString(R.string.term_busy)).take(180)), Modifier.padding(horizontal = 12.dp, vertical = 6.dp), tone = Tone.Danger)
-            DsButton(context.getString(R.string.term_retry), { channelAttempt++ }, Modifier.padding(horizontal = 12.dp), kind = ButtonKind.Outline, compact = true)
-        }
-        error?.let { Callout(it, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), tone = Tone.Danger, onDismiss = { error = null }) }
         val receipt = when {
             sending -> R.string.term_receipt_waiting
             draftNotice == TerminalNotice.ACCEPTED || draftNotice == TerminalNotice.KEY_ACCEPTED -> R.string.term_receipt_ok
             else -> null
         }
-        draftNotice?.takeUnless { it == TerminalNotice.WAITING || it == TerminalNotice.ACCEPTED || it == TerminalNotice.KEY_ACCEPTED }?.let { Callout(context.getString(it.stringId()), Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = Tone.Accent, onDismiss = { selected?.let { id -> drafts.dismissNotice(id); syncDraft(id) } }) }
-        current?.error?.let { Callout(context.getString(R.string.term_pty_error, JournalStore.sanitize(it).take(300)), Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = Tone.Danger) }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Hint(context.getString(R.string.page_terminal_warning), Modifier.weight(1f), tone = Tone.Warn)
             HelpButton(context.getString(R.string.page_terminal_title), context.getString(R.string.page_terminal_help))
         }
-        if (readFailed) DsButton(context.getString(R.string.term_resume), { readAttempt++ }, kind = ButtonKind.Outline, compact = true)
-        if (outputTrimmed) Hint(context.getString(R.string.term_trimmed))
-        if (outputUnsupported) Hint(context.getString(R.string.term_unsupported))
+        Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+            connectionResult?.exceptionOrNull()?.let { cause ->
+                Callout(context.getString(R.string.term_cache_error, JournalStore.sanitize(cause.message ?: context.getString(R.string.term_history)).take(180)), Modifier.padding(horizontal = 12.dp, vertical = 6.dp), tone = Tone.Danger)
+            }
+            channelResult.exceptionOrNull()?.let { cause ->
+                Callout(context.getString(R.string.term_channel_error, JournalStore.sanitize(cause.message ?: context.getString(R.string.term_busy)).take(180)), Modifier.padding(horizontal = 12.dp, vertical = 6.dp), tone = Tone.Danger)
+                DsButton(context.getString(R.string.term_retry), { channelAttempt++ }, Modifier.padding(horizontal = 12.dp), kind = ButtonKind.Outline, compact = true)
+            }
+            error?.let { Callout(it, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), tone = Tone.Danger, onDismiss = { error = null }) }
+            draftNotice?.takeUnless { it == TerminalNotice.WAITING || it == TerminalNotice.ACCEPTED || it == TerminalNotice.KEY_ACCEPTED }?.let { Callout(context.getString(it.stringId()), Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = Tone.Accent, onDismiss = { selected?.let { id -> drafts.dismissNotice(id); syncDraft(id) } }) }
+            if (current != null && (current.state == "CLOSED" || current.state == "ERROR")) {
+                val reason = current.error?.let { context.getString(R.string.term_pty_error, JournalStore.sanitize(it).take(220)) }
+                val exit = current.exitCode?.let { context.getString(R.string.term_exit_code, it) }
+                val hint = context.getString(if (running) R.string.term_ended else R.string.term_container_stopped)
+                val failed = current.state == "ERROR" || (current.exitCode ?: 0) != 0
+                Callout(listOfNotNull(reason, exit, hint).joinToString(" "), Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    tone = if (failed) Tone.Danger else Tone.Neutral)
+            } else {
+                current?.error?.let { Callout(context.getString(R.string.term_pty_error, JournalStore.sanitize(it).take(300)), Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = Tone.Danger) }
+            }
+            if (readFailed) {
+                if (connection != null) Callout(context.getString(R.string.term_read_fail), Modifier.padding(horizontal = 12.dp), tone = Tone.Danger)
+                DsButton(context.getString(R.string.term_resume), { readAttempt++ }, Modifier.padding(horizontal = 12.dp), kind = ButtonKind.Outline, compact = true)
+            }
+            if (outputTrimmed) Hint(context.getString(R.string.term_trimmed))
+            if (outputUnsupported) Hint(context.getString(R.string.term_unsupported))
+        }
         Column(Modifier.padding(horizontal = 12.dp, vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val status = context.getString(R.string.term_output, outputBytes, context.terminalStateLabel(current?.state))
             val label = receipt?.let { "$status · ${context.getString(it)}" } ?: status
             Text(label, color = colors.textMuted, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val followLabel = when {
                 follow.enabled -> R.string.term_pause
                 follow.hasNewOutput(outputBytes) -> R.string.term_new_output
                 else -> R.string.term_follow
             }
             DsButton(context.getString(followLabel), { follow = follow.manual(!follow.enabled, outputBytes) }, kind = ButtonKind.Outline, compact = true)
-            DsButton(context.getString(R.string.term_copy), { clipboard.setText(AnnotatedString(outputText)) }, kind = ButtonKind.Ghost, compact = true, enabled = outputText.isNotEmpty())
+            DsButton(context.getString(R.string.term_copy), { copyText(outputText) }, kind = ButtonKind.Ghost, compact = true, enabled = outputText.isNotEmpty())
+            if (field.text.isNotEmpty() && (!input.editable || unconfirmed != null)) {
+                DsButton(context.getString(R.string.term_copy_draft), { copyText(field.text) }, kind = ButtonKind.Ghost, compact = true)
+            }
+            unconfirmed?.takeIf { it != field.text }?.let { previous ->
+                DsButton(context.getString(R.string.term_copy_unconfirmed), { copyText(previous) }, kind = ButtonKind.Ghost, compact = true)
+            }
         }
         key(selected) {
-            val transcript = outputText.ifEmpty { context.getString(if (current == null) R.string.term_select else R.string.term_waiting) }
+            val transcript = outputText.ifEmpty {
+                context.getString(when (current?.state) {
+                    null -> R.string.term_select
+                    "CLOSED", "ERROR" -> R.string.term_no_output
+                    else -> R.string.term_waiting
+                })
+            }
             LogViewport(remember(transcript) { AnnotatedString(transcript) },
                 Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp),
                 follow = follow.enabled, onFollowChanged = { follow = follow.manual(it, outputBytes) })
-        }
-        Hairline()
-        Column(Modifier.fillMaxWidth().background(colors.surface)) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                terminalKeys.forEach { (label, key) ->
-                    KeyCap(label, enabled = input.editable && !(key == "\r" && sending)) {
-                        when (terminalShortcut(key, field.text)) {
-                            TerminalShortcut.SUBMIT -> submitInput()
-                            TerminalShortcut.INSERT -> editDraft(insertTerminalSymbol(field, key))
-                            TerminalShortcut.MOVE -> editDraft(moveTerminalCursor(field, key))
-                            TerminalShortcut.CONTROL -> sendControl(key)
-                        }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedTextField(field, { editDraft(it) },
-                    modifier = Modifier.weight(1f).semantics { contentDescription = context.getString(R.string.term_input_label) }, singleLine = true, enabled = input.editable,
-                    textStyle = Ds.mono.copy(color = colors.text), shape = Ds.controlShape,
-                    placeholder = { Text(context.getString(R.string.term_input_hint), color = colors.textMuted, style = Ds.mono) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { submitInput() }),
-                    colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = colors.sunken, unfocusedContainerColor = colors.sunken, disabledContainerColor = colors.sunken, focusedBorderColor = colors.accent, unfocusedBorderColor = colors.border, disabledBorderColor = colors.border, cursorColor = colors.accent))
-                DsIconButton(DsIcons.CornerDownLeft, context.getString(R.string.term_send), { submitInput() }, enabled = input.canSend(field.text), tint = colors.accent)
-            }
         }
     }
     if (newSession) DsDialog(title = context.getString(R.string.term_new), subtitle = container.name, onDismiss = { newSession = false }, buttons = {
@@ -354,6 +431,7 @@ private fun TerminalNotice.stringId(): Int = when (this) {
     TerminalNotice.UNKNOWN_EDITED -> R.string.term_notice_unknown_edited
     TerminalNotice.ENGINE_CLOSED -> R.string.term_notice_engine_closed
     TerminalNotice.UNAVAILABLE -> R.string.term_notice_unavailable
+    TerminalNotice.COMPOSING -> R.string.term_notice_composing
     TerminalNotice.SINGLE_LINE -> R.string.term_notice_single_line
     TerminalNotice.TOO_LONG -> R.string.term_notice_too_long
     TerminalNotice.KEY_UNAVAILABLE -> R.string.term_notice_key_unavailable
@@ -373,7 +451,7 @@ private fun android.content.Context.terminalStateLabel(state: String?): String =
 internal enum class TerminalShortcut { SUBMIT, INSERT, MOVE, CONTROL }
 internal fun terminalShortcut(key: String, draft: String) = when {
     key == "\r" && draft.isNotEmpty() -> TerminalShortcut.SUBMIT
-    key == "|" || key == "/" || key == "-" || key == "~" -> TerminalShortcut.INSERT
+    key in terminalSymbols -> TerminalShortcut.INSERT
     draft.isNotEmpty() && key in cursorKeys -> TerminalShortcut.MOVE
     else -> TerminalShortcut.CONTROL
 }
@@ -405,8 +483,37 @@ internal fun insertTerminalSymbol(field: TextFieldValue, symbol: String): TextFi
     return TextFieldValue(field.text.replaceRange(begin, field.selection.max, symbol), TextRange(begin + symbol.length))
 }
 
-private val terminalKeys = listOf("Esc" to "\u001b", "Tab" to "\t", "Ctrl-C" to "\u0003", "Ctrl-D" to "\u0004", "Ctrl-L" to "\u000c", "Enter" to "\r", "↑" to "\u001b[A", "↓" to "\u001b[B", "←" to "\u001b[D", "→" to "\u001b[C", "Home" to "\u001b[H", "End" to "\u001b[F", "|" to "|", "/" to "/", "-" to "-", "~" to "~")
+/** Let the IME commit candidates and preserve selection-copy shortcuts before routing physical keys. */
+internal fun terminalHardwareKey(code: Int, ctrl: Boolean, modified: Boolean, field: TextFieldValue): String? {
+    if (modified || field.composition != null) return null
+    if (ctrl) return when (code) {
+        KeyEvent.KEYCODE_C -> if (field.selection.collapsed) "\u0003" else null
+        KeyEvent.KEYCODE_D -> "\u0004"
+        KeyEvent.KEYCODE_L -> "\u000c"
+        else -> null
+    }
+    return when (code) {
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "\r"
+        KeyEvent.KEYCODE_TAB -> "\t"
+        KeyEvent.KEYCODE_ESCAPE -> "\u001b"
+        KeyEvent.KEYCODE_DPAD_UP -> "\u001b[A"
+        KeyEvent.KEYCODE_DPAD_DOWN -> "\u001b[B"
+        KeyEvent.KEYCODE_DPAD_LEFT -> "\u001b[D"
+        KeyEvent.KEYCODE_DPAD_RIGHT -> "\u001b[C"
+        KeyEvent.KEYCODE_MOVE_HOME -> "\u001b[H"
+        KeyEvent.KEYCODE_MOVE_END -> "\u001b[F"
+        else -> null
+    }
+}
+
+private val terminalSymbols = listOf("|", "/", "-", "~", ">", "<", "&", "$", "=", "*", "'", "\"", "\\")
+private val terminalKeys = listOf(
+    "Esc" to "\u001b", "Tab" to "\t", "Ctrl-C" to "\u0003", "Ctrl-D" to "\u0004", "Ctrl-L" to "\u000c",
+    "Enter" to "\r", "↑" to "\u001b[A", "↓" to "\u001b[B", "←" to "\u001b[D", "→" to "\u001b[C",
+    "Home" to "\u001b[H", "End" to "\u001b[F",
+) + terminalSymbols.map { it to it }
+
 @Composable private fun KeyCap(label: String, enabled: Boolean, onClick: () -> Unit) {
     val colors = Ds.colors
-    Box(Modifier.clip(Ds.chipShape).background(colors.raised).border(1.dp, colors.borderStrong, Ds.chipShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 40.dp).widthIn(min = 44.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) { Text(label, color = if (enabled) colors.text else colors.textMuted.copy(alpha = 0.5f), style = Ds.monoLabel.copy(fontSize = Ds.mono.fontSize)) }
+    Box(Modifier.clip(Ds.chipShape).background(colors.raised).border(1.dp, colors.borderStrong, Ds.chipShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 44.dp).widthIn(min = 44.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) { Text(label, color = if (enabled) colors.text else colors.textMuted.copy(alpha = 0.5f), style = Ds.monoLabel.copy(fontSize = Ds.mono.fontSize)) }
 }

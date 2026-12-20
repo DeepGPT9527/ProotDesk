@@ -18,12 +18,19 @@ import (
 
 // Upgrade old image metadata without a pull/extract and without touching rootfs.
 // The saved platform digest, not a tag or PROOTDESK_PIN_DIGEST, is authoritative.
-func metadataRefresh(imageDir string) error {
+func metadataRefresh(imageDir string, options ...string) error {
+	var confirmedDigest string
+	if len(options) != 0 {
+		if len(options) != 2 || options[0] != "--confirm-archive" || options[1] == "" {
+			return errors.New("metadata-refresh <imageDir> [--confirm-archive <digest>]")
+		}
+		confirmedDigest = options[1]
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	return refreshMetadata(ctx, imageDir, os.Rename)
+	return refreshMetadata(ctx, imageDir, confirmedDigest, os.Rename)
 }
-func refreshMetadata(ctx context.Context, imageDir string, commit func(string, string) error) error {
+func refreshMetadata(ctx context.Context, imageDir, confirmedDigest string, commit func(string, string) error) error {
 	imageDir, err := filepath.Abs(imageDir)
 	if err != nil {
 		return err
@@ -66,6 +73,15 @@ func refreshMetadata(ctx context.Context, imageDir string, commit func(string, s
 	}
 	if cfg.Platform != "" && cfg.Platform != "linux/arm64" {
 		return errors.New("only saved linux/arm64 images can refresh metadata")
+	}
+	// Legacy pulls and imports shared the same format. Only a positive source
+	// confirmation for this exact image may switch it to persistent offline mode.
+	if confirmedDigest != "" {
+		if _, marked := fields["importedArchive"]; marked || cfg.Platform != "linux/arm64" || cfg.Digest != confirmedDigest {
+			return errors.New("archive confirmation requires an unmarked ARM64 image with the exact saved digest")
+		}
+		cfg.ImportedArchive = true
+		fields["importedArchive"] = json.RawMessage("true")
 	}
 	root := filepath.Join(imageDir, "rootfs")
 	if err = verify(root); err != nil {

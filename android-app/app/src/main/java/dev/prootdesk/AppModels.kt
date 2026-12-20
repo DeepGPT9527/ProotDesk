@@ -9,9 +9,17 @@ import java.net.URI
 import java.nio.file.Paths
 
 private fun jsonStrings(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.getString(it) }
+internal fun writeSyncedJson(file: File, value: JSONObject) {
+    check(!java.nio.file.Files.isSymbolicLink(file.toPath())) { "Invalid temporary metadata" }
+    file.outputStream().use { output ->
+        output.write(value.toString(2).toByteArray(Charsets.UTF_8))
+        output.fd.sync()
+    }
+}
+
 internal fun atomicJson(file: File, value: JSONObject) {
     val tmp = File(file.parentFile, file.name + ".tmp")
-    tmp.writeText(value.toString(2))
+    writeSyncedJson(tmp, value)
     check(tmp.renameTo(file)) { "Cannot commit ${file.name}" }
 }
 
@@ -102,23 +110,45 @@ object ConfigEdits {
 data class IpFamilies(val ipv4: Boolean = true, val ipv6: Boolean = false)
 class DownloadSettings(private val home: File) {
     private val file = File(home, "download-settings.json")
-    private val initial = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+    // A bad file must neither prevent Engine startup nor be replaced with defaults
+    // by a later, unrelated download setting change.
+    private fun readSettings(): JSONObject {
+        return try {
+            if (java.nio.file.Files.notExists(file.toPath())) return JSONObject()
+            val json = JSONObject(file.readText())
+            if (json.has("mirrors")) {
+                val sources = json.getJSONArray("mirrors")
+                require(sources.length() <= 8)
+                for (i in 0 until sources.length()) normalize(sources.get(i) as String)
+            }
+            for (key in listOf("ipv4", "ipv6")) require(!json.has(key) || json.get(key) is Boolean)
+            json
+        } catch (failure: Exception) {
+            throw IllegalStateException("Download settings could not be read. Existing settings were not replaced.", failure)
+        }
+    }
+    private fun families(json: JSONObject) = IpFamilies(json.optBoolean("ipv4", true), json.optBoolean("ipv6", false))
+        .let { if (it.ipv4 || it.ipv6) it else IpFamilies() }
+    private val initial = try { readSettings() } catch (_: IllegalStateException) { JSONObject() }
     val mirrors = MutableStateFlow(jsonStrings(initial.optJSONArray("mirrors")))
-    val ipFamilies = MutableStateFlow(IpFamilies(initial.optBoolean("ipv4", true), initial.optBoolean("ipv6", false)).let { if (!it.ipv4 && !it.ipv6) IpFamilies() else it })
-    @Synchronized private fun persist(sources: List<String>, families: IpFamilies) {
-        val json = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
-            .put("mirrors", JSONArray(sources)).put("ipv4", families.ipv4).put("ipv6", families.ipv6)
+    val ipFamilies = MutableStateFlow(families(initial))
+    private fun persist(sources: List<String>? = null, protocols: IpFamilies? = null) {
+        val json = readSettings()
+        val nextMirrors = sources ?: jsonStrings(json.optJSONArray("mirrors"))
+        val nextFamilies = protocols ?: families(json)
+        json.put("mirrors", JSONArray(nextMirrors)).put("ipv4", nextFamilies.ipv4).put("ipv6", nextFamilies.ipv6)
         atomicJson(file, json)
-        mirrors.value = sources; ipFamilies.value = families
+        mirrors.value = nextMirrors
+        ipFamilies.value = nextFamilies
     }
     @Synchronized fun setMirrors(values: List<String>) {
         val clean = values.filter { it.isNotBlank() }.map { normalize(it) }.distinct()
         require(clean.size <= 8) { "最多配置 8 个镜像加速源" }
-        persist(clean, ipFamilies.value)
+        persist(sources = clean)
     }
     @Synchronized fun setIpFamilies(ipv4: Boolean, ipv6: Boolean) {
         require(ipv4 || ipv6) { "至少启用一种下载连接协议" }
-        persist(mirrors.value, IpFamilies(ipv4, ipv6))
+        persist(protocols = IpFamilies(ipv4, ipv6))
     }
     companion object {
         fun normalize(raw: String): String {
@@ -136,23 +166,27 @@ data class LogEntry(val at: Long, val level: String, val source: LogSource, val 
     fun json() = JSONObject().put("at", at).put("level", level).put("source", source.name).put("scope", scope ?: "").put("message", message)
 }
 class JournalStore(home: File) {
-    private val file = File(home, "logs/engine-client.jsonl").also { it.parentFile!!.mkdirs() }
+    private val file = File(home, "logs/engine-client.jsonl")
     val entries = MutableStateFlow(load())
     private fun load(): List<LogEntry> = runCatching {
-        if (!file.exists()) return@runCatching emptyList()
+        file.parentFile!!.mkdirs()
+        if (!file.isFile) return@runCatching emptyList()
         val bytes = RandomAccessFile(file, "r").use { f ->
             val length = minOf(f.length(), 524288).toInt(); f.seek(f.length() - length)
             ByteArray(length).also { f.readFully(it) }
         }
         bytes.toString(Charsets.UTF_8).lineSequence().mapNotNull { line -> runCatching {
             val j = JSONObject(line)
-            LogEntry(j.getLong("at"), j.getString("level"), LogSource.valueOf(j.getString("source")), j.optString("scope").takeIf { it.isNotEmpty() }, j.getString("message"))
+            LogEntry(j.getLong("at"), j.getString("level"), LogSource.valueOf(j.getString("source")),
+                j.optString("scope").takeIf { it.isNotEmpty() }, sanitize(j.getString("message")).take(8192))
         }.getOrNull() }.toList().takeLast(400)
     }.getOrDefault(emptyList())
     @Synchronized fun append(source: LogSource, message: String, level: String = "INFO", scope: String? = null) {
         val row = LogEntry(System.currentTimeMillis(), level, source, scope, sanitize(message).take(8192))
         entries.value = (entries.value + row).takeLast(400)
         runCatching {
+            // Storage may have become available again after startup.
+            if (!file.parentFile!!.isDirectory) file.parentFile!!.mkdirs()
             val data = (row.json().toString() + "\n").toByteArray()
             if (file.length() + data.size > 1048576) {
                 val tail = RandomAccessFile(file, "r").use { f ->
@@ -165,9 +199,19 @@ class JournalStore(home: File) {
         }
     }
     companion object {
+        private const val credentialKey = "(?:token|password|passwd|secret|api[_-]?key|authorization)"
+        private val userInfo = Regex("""(?i)(https?://)[^/\s@]+@""")
+        private val authorization = Regex("""(?i)(authorization["']?(?:\s*[:=]\s*|\s+))(?:basic|bearer)\s+[^\s,"'}]+""")
+        private val bearer = Regex("""(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+""")
+        // Match the whole value, including escaped quotes or a value truncated by log rotation.
+        private val credential = Regex(
+            """(?i)($credentialKey["']?\s*[:=]\s*|--?$credentialKey\s+)(?:"(?:[^"\\]++|\\.)*+"?|'(?:[^'\\]++|\\.)*+'?|[^\s,"'}]+)"""
+        )
+
         fun sanitize(raw: String): String = raw
-            .replace(Regex("(?i)(https?://)[^/\\s@]+@"), "$1[redacted]@")
-            .replace(Regex("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]+"), "$1[redacted]")
-            .replace(Regex("(?i)((?:token|password|passwd|secret|api[_-]?key|authorization)[\\s\"']*[:=][\\s\"']*)[^\\s,\"'}]+"), "$1[redacted]")
+            .replace(userInfo, "$1[redacted]@")
+            .replace(authorization, "$1[redacted]")
+            .replace(bearer, "$1[redacted]")
+            .replace(credential, "$1[redacted]")
     }
 }

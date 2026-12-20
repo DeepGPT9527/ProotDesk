@@ -51,7 +51,7 @@ class ImageLocalMetadataTest {
             assertTrue(file.delete())
             outside.writeText("keep")
             Files.createSymbolicLink(file.toPath(), outside.toPath())
-            assertEquals(ImageLocalMetadata(), ImageLocalMetadata.read(dir))
+            assertEquals(ImageLocalMetadata(readable = false), ImageLocalMetadata.read(dir))
             assertTrue(runCatching { ImageLocalMetadata.record(dir, 42, 1000) }.isFailure)
             assertEquals("keep", outside.readText())
             Files.delete(file.toPath())

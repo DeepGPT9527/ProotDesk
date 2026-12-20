@@ -22,5 +22,21 @@
     <string name="restore_cancelled">已取消恢复，重试前请核对容器列表。</string>
     <string name="transfer_picker_failed">无法打开文件选择器，请检查系统文件管理器是否可用。</string>
     <string name="transfer_cancelling">正在取消并清理临时文件…</string>
-    <string name="transfer_wait">请保持当前页面打开，大型备份可能需要几分钟。</string>
+    <string name="transfer_wait">可以切换应用。传输完成前请勿强行停止 ProotDesk。</string>
+    <string name="transfer_busy">已有容器传输任务，请稍后重试。</string>
+    <string name="transfer_shared">请先停止该容器和其他共享数据的容器，再重新备份。</string>
+    <string name="transfer_limit">容器备份压缩后不能超过 10 GiB。</string>
+    <string name="transfer_bytes_unknown">已处理压缩包数据 · %1$s</string>
+    <string name="transfer_bytes_known">当前阶段 · %1$s / %2$s · %3$s</string>
+    <string name="restore_review_count">待核对的恢复任务 · %1$d</string>
+    <string name="restore_review_blocked">无法确认数据归属，已保留数据。请检查存储和配置后重新核对。</string>
+    <string name="restore_review_published">暂存目录已移出或不存在，保留容器及所有挂载来源。</string>
+    <string name="restore_review_temp">恢复在移动数据前中断。请先确认原备份可用。</string>
+    <string name="restore_review_sources">恢复未完成。可清理 %1$d 个未引用来源，另保留 %2$d 个受保护来源。</string>
+    <string name="restore_review_cleanup">清理残留</string>
+    <string name="restore_review_more">显示更多</string>
+    <string name="restore_review_private">仅清理本次恢复的私有临时文件和记录。保留原备份和全部挂载数据。</string>
+    <string name="restore_review_delete">将永久删除未完成的容器、临时文件和 %1$d 个未引用来源。保留 %2$d 个受保护来源。请先核实原备份可用。</string>
+    <string name="restore_review_confirm">清理恢复残留？</string>
+    <string name="restore_review_failed">清理中断或数据已发生变化。请检查存储并重新核对引用。</string>
 </resources>

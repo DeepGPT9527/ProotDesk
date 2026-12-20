@@ -100,7 +100,7 @@ jobs:
               print(f'version={version}', f'prerelease={prerelease}', sep='\n', file=out)
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: steps.release.outputs.version != '' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
+        if: steps.release.outputs.version != ''
         with:
           name: checked-apk
           path: android-app/app/build/outputs/apk/release/app-release-unsigned.apk

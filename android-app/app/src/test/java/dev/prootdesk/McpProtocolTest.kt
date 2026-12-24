@@ -43,6 +43,11 @@ class McpProtocolTest {
             assertTrue(invoke(IllegalStateException("private-path", MappingSourceUnavailable("private-path")), name).contains("Edit configuration"))
         }
         assertTrue(invoke(IllegalArgumentException("private-path")).startsWith("Engine operation failed"))
+        assertTrue(invoke(IllegalArgumentException("private-path expected SHA256 mismatch"), "file_write")
+            .startsWith("Engine operation failed"))
+        assertTrue(invoke(OperationRejected(OperationProblem.RESTART_REQUIRED, "private-path"), "container_config_write")
+            .contains("restart=true"))
+        assertTrue(invoke(BrowserFileFailure(R.string.files_unknown), "file_write").startsWith("Engine operation failed"))
     }
     @Test fun passwordlessAllowsRequestsWithoutAuthorization() {
         val f = fixture(); f.store.setToken("")

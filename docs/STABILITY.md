@@ -14,6 +14,34 @@
 - [x] 容器备份支持独立恢复和普通异常回滚。取消恢复、共享卷关联已有 JVM 用例，见 `EngineTransferTest.kt`。进程被杀的情况另列 P1。
 - [x] 主线程异常摘要已通过 `UiCrashHandler` 写入 `JournalStore`，下次启动加载近期日志。写入可能因存储故障失败。
 
+## 第十六轮引擎重构
+
+2026-12-21，在 0.0.4（22）基础上完成本地拆分，尚未发布。原有 UI、前台服务和 MCP 继续调用 [Engine.kt](../android-app/app/src/main/java/dev/prootdesk/Engine.kt)。入口文件从 2691 行减至 272 行，负责组装、恢复顺序、调用转发和关闭。引擎按职责拆为 16 个内部实现文件，最长的 `UpgradeCoordinator.kt` 为 365 行。
+
+| 维护范围 | Kotlin 实现 |
+| --- | --- |
+| 目录、元数据、卷引用、共享锁和升级时的挂载来源保护 | `EngineInventory` |
+| 创建任务与中断核对、配置修改和删除、自动化、容器启停 | `ContainerCreation`、`ContainerConfiguration`、`ContainerAutomation`、`ContainerRuntime` |
+| 镜像拉取和缓存、导入导出、升级与回滚 | `PullCoordinator`、`ImageOperations`、`UpgradeCoordinator` |
+| 进程启动与回收、核心命令、主进程和会话登记、交互终端 | `ProcessRuntime`、`CoreRunner`、`ContainerProcesses`、`TerminalCoordinator` |
+| 文件与挂载视图、含数据备份及克隆恢复、共享流和暂存目录 | `ContainerFileOperations`、`ContainerArchives`、`EngineTransfers` |
+| 前台活动计数、任务日志和服务同步 | `EngineActivity` |
+
+- 静态审查对照了元数据文件名、任务状态、挂载路径和恢复顺序。保留原有参数默认值、容器与卷的磁盘格式、归档格式和 MCP 权限。与 0.0.4 Debug 的 `javap -public` 结果相比，排除编译器生成的访问器和注解辅助方法后，`Engine` 的 142 条可见声明一致。
+- 发现旧实现可在引擎清点任务后继续登记拉取或升级。现将任务登记与停止接收任务互斥，等待进程结束时释放登记锁。主动暂停和引擎关闭分别保存为 `PAUSED` 和 `INTERRUPTED`。应用被系统强行终止时不保证执行关闭流程，仍需在启动时核对磁盘记录。
+- 新增 4 项 [JVM 回归测试](../android-app/app/src/test/java/dev/prootdesk/EnginePullControlTest.kt)，覆盖非法任务 ID、暂停与关闭后的落盘和续传、容器与 exec 并行拉取时的活动计数、传输关闭期间拒绝新任务。故障注入用例改为观察拆分后实际持有锁、进程和拉取任务的对象。
+- 2026-12-21 [真机 MCP 验收](ROUND16-REPORT.md)通过 Alpine 创建、非零退出恢复、8 个终端会话关闭、镜像升级和回滚、挂载副本独立性检查。未观察到应用闪退。日志仅覆盖部分时段，不能排除窗口外的异常。服务器验证及界面待验项见[第十六轮验收](TODO-ROUND4.md#第十六轮引擎重构)。
+
+### 第十六轮真机反馈修复
+
+2026-12-21，基于 0.0.4（22）的本地开发版，尚未发布。以下勾选表示代码已修改。新包的服务器结果和待验项见[验收清单](TODO-ROUND4.md#第十六轮真机反馈修复)，首包的复现记录保留在[真机报告](ROUND16-REPORT.md)。
+
+- [x] P2 首包拒绝过期文件摘要、删除引用中的卷或镜像、未确认重启修改运行中配置时只返回通用错误。现在由引擎报告明确的拒绝原因，[MCP 提示](../android-app/app/src/main/java/dev/prootdesk/McpFailureHints.kt)给出重新读取、核对引用和确认重启等建议。错误文本不拼接异常原文、路径、摘要、标签或环境变量。未知异常保留通用提示。
+- [x] P2 首包导入时选错 Docker 标签，具体原因只出现在任务日志。修复包区分 Docker RepoTag、OCI 标签或描述符摘要的选择失败，写入 `transfer_status.error`。当前核心只输出文字，Android 端仅匹配已知完整诊断并核对非零退出码。更改核心诊断文本时需一起更新[真实归档回归用例](../android-app/app/src/test/java/dev/prootdesk/McpContainerTransferTest.kt)。传输错误区分可续传、须重传和句柄失效，详见[处理建议](MCP.md#handling-tool-failures)。
+- [x] P3 首包按日志行首的方括号推断警告，导致成功创建也显示 WARN。现在由事件指定等级，正常创建和已清理的取消为 INFO，收尾待核对、任务状态保存失败和拉取重试为 WARN，创建失败及拉取终止错误为 ERROR。主动取消 MCP 归档传输单独记录，超时和实际传输故障仍报错。历史日志不改写。
+- [x] P2 2026-12-25 静态审查发现 `container_restore` 先通过 `transfers.status` 检查 `size > 0` 再封口，存在并发竞态，且传入 0 字节下载句柄时会先报空上传而非 `UPLOAD_OFFSET`。已在本地 `dev` 改为由 [McpTransferStore.kt](../android-app/app/src/main/java/dev/prootdesk/McpTransferStore.kt) 的 `sealForImportWithSize` 在同一同步块内按方向、完成态、非空大小和摘要依次校验并封口，并在 [McpEngineTools.kt](../android-app/app/src/main/java/dev/prootdesk/McpEngineTools.kt) 直接消费其返回结果，已补 [JVM 回归用例](../android-app/app/src/test/java/dev/prootdesk/McpContainerTransferTest.kt)。该改动晚于 2026-12-21 修复包，尚未发布及真机复测。
+- [ ] P2 2026-12-25 静态审查确认第十六轮拆分本身未引入锁顺序或恢复逻辑回归，同时记录若干沿自拆分前实现的并发边界项待后续收口：`ContainerArchives.packContainer` 的 `namespaceTargets` 未使用规范路径且未包含 `manifest`；`EngineInventory.reserveSources` 仅判等未检查工作区路径前缀重叠；`UpgradeCoordinator` 复制失败至回滚重获锁间存在短暂间隙且 `rollbackUpgrade` 写元数据未包 `NonCancellable`；`ContainerConfiguration.removeContainerLocked` 的 `finally` 刷新未包 `NonCancellable` 且 `editAndRestart` 包装了 `CancellationException`；`PullCoordinator.resumeRun` 覆盖未回收记录时未调用 `core.release`；`Engine.shutdown` 未等待后台自动化协程退出，启动与执行路径未在起进程前复核 `scope.isActive`。
+
 ## 第十五轮 · 2026-12-21 · 纳入 0.0.4
 
 [服务器构建和回归结果](ROUND15-REPORT.md)对应 0.0.3（21）开发包。[真机 MCP 复测](ROUND15-REPORT.md#真机-mcp-复测--2026-12-21)已通过 Alpine 创建、文件接口、带挂载数据恢复和两种终端关闭方式。运行中备份被拒产生一条归档错误日志，停止后重试成功。界面和后台行为另列[验收清单](TODO-ROUND4.md)。

@@ -100,6 +100,22 @@ Changing authentication cancels in-flight MCP resources. Switching to NONE means
 - At most **8 socket workers** with no queued handler backlog, **4 admitted requests**, **5-second socket read timeout**, **30-second per-call coroutine timeout**. Further admitted requests return 429. During local cleanup admission returns 503. Connections close after each response so an unread rejected body cannot be interpreted as a pipelined request. Blocking body reads are cancellable best-effort and additionally bounded by socket timeout. Engine APIs keep their own bounded cleanup/locks.
 - All WRITE tools require `acknowledged:true`. Destructive tools advertise `destructiveHint:true`. `upgrade_enqueue` additionally requires `acknowledgedDataRisk:true`. This preserves, rather than substitutes for, Engine preconditions, locks, audit, no-overwrite checks, stop-before-edit and data-risk acknowledgement.
 
+### Handling tool failures
+
+The [round 16 follow-up build](TODO-ROUND4.md#第十六轮真机反馈修复) adds the hints below. This is a local development change after 0.0.4. The tools, permissions and JSON schema are unchanged. Use `result.isError` for synchronous tool failures. For background work, check the task or transfer state even when submission succeeded. Human-readable hints can change. Unknown failures retain a generic message.
+
+| Condition | Recovery |
+| --- | --- |
+| A file changed or `expectedSha256` no longer matches | Call `file_read`, compare the current contents and full `sha256`, and review any changes before approving replacement. A truncated preview is incomplete. Never remove the digest check to force a retry. |
+| A volume or image is referenced | Check `volumes_list`, `mounts_list` and `containers_list`. Previous saved configurations can retain a volume. Stopping a container keeps its references. |
+| A mapping source exists | Check `mapping_sources_list` and choose an unused path. For a failed mapping import, upload again. |
+| A container is running or was replaced by an upgrade | Confirm interruption before using `restart=true` for edits. For an upgrade, inspect `supersededById` and the candidate before requesting an explicit rollback. |
+| A chunk was rejected or the upload is incomplete | Check `transfer_status`. While `UPLOADING`, use `size` as the next raw byte offset. Finish at `expectedSize`. For downloads, wait for `READY` before reading. |
+| Full upload digest mismatch or incorrect image selection | Read `transfer_status.error`. Check the original bytes, digest and [archive selection](IMAGE-ARCHIVES.md#selection-is-explicit). Start a fresh upload after `FAILED`. |
+| Transfer handle expired or was removed | Check the destination and any committed results before submitting another transfer. |
+
+In the follow-up build, normal creation stages and clean cancellations use `INFO`. Pending cleanup, persistence warnings and download retries use `WARN`. Failed creation and transfer errors use `ERROR`. A cancelled transfer cannot undo committed work. Check the final task state and the destination before retrying.
+
 ### Download settings
 
 Grant only the relevant download tool permissions. Read the current values with `download_settings_read` before changing them. Keep the original mirror order and both IP flags for restoration. Each write requires `acknowledged:true`.
@@ -163,7 +179,7 @@ Backup reports `pack → write`. Restore reports `read → unpack → publish`. 
 
 Transfers use random private handles. The client sends or receives data in chunks.
 
-For `image_import`, `reference` selects an image in the archive. For an OCI archive with a single tagged image, omit it or supply the matching tag. Supplying a new tag can cause the import to fail. If the upload was already sealed, remove the failed handle and upload again. See [archive selection](IMAGE-ARCHIVES.md#selection-is-explicit).
+For `image_import`, `reference` selects an image in the archive. For a single Docker image or a single OCI index entry, omit it or supply the matching reference. For multiple entries, select an existing Docker RepoTag or an OCI tag or root descriptor digest. Supplying a new tag can cause the import to fail. If the upload was already sealed, remove the failed handle and upload again. See [archive selection](IMAGE-ARCHIVES.md#selection-is-explicit).
 
 1. For upload, enable `transfer_upload_begin`/`transfer_upload_append` WRITE, `transfer_status` READ and the chosen `image_import`, `container_restore` or `mapping_source_import` WRITE. Begin with exact `size` and lowercase full archive `sha256`.
 2. Append `dataBase64` chunks ≤256KiB at the exact current raw byte offset. A duplicate/replayed offset is rejected. After an ambiguous network outcome query status before retrying. The declared size cannot be exceeded.
@@ -196,7 +212,9 @@ The follow-up run on the fixed build successfully called all 58 tools, including
 
 The [round 15 device check](ROUND15-REPORT.md#真机-mcp-复测--2026-12-21) used the later 0.0.3 development build. It verified selected tools for Alpine creation, file operations, backup, restore, mount isolation and PTY sessions. All 58 tools were visible. The on-device clone and batch file dialogs, protected input and WebView rendering require separate UI checks.
 
-The round 14 and 15 results apply only to those development APKs. Verify foreground-service behavior, device-specific networking and real container execution separately on a device with the 0.0.4 release APK and disposable data.
+The [round 16 device check](ROUND16-REPORT.md) covered all 58 tools on the first local 0.0.4 development build after the engine refactor, before the follow-up changes to error messages and log levels. Both download settings were written back unchanged. Docker and OCI round trips, container backup and restore, switching to another local image, rollback and eight terminal sessions passed.
+
+The round 14–16 results apply only to those development APKs. Verify foreground-service behavior, device-specific networking and real container execution separately on a device with the 0.0.4 release APK and disposable data.
 
 ### Refreshing imported images
 

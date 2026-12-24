@@ -46,11 +46,11 @@ internal class ContainerNamespace(val rootfs: File, val mounts: List<FileMount>)
     })
     companion object {
         fun guestPath(raw: String): String {
-            require(raw.startsWith("/") && raw.length <= 4096 && !raw.contains('\u0000') && !raw.contains('\\')) { "文件路径必须是容器内绝对路径" }
+            requireOperation(raw.startsWith("/") && raw.length <= 4096 && !raw.contains('\u0000') && !raw.contains('\\'), OperationProblem.INVALID_PATH) { "文件路径必须是容器内绝对路径" }
             val parts = raw.split('/').filter { it.isNotEmpty() && it != "." }
-            require(parts.none { it == ".." || it.contains('\n') || it.contains('\r') }) { "文件路径不能包含上级路径或换行" }
+            requireOperation(parts.none { it == ".." || it.contains('\n') || it.contains('\r') }, OperationProblem.INVALID_PATH) { "文件路径不能包含上级路径或换行" }
             val path = "/" + parts.joinToString("/")
-            require(listOf("/dev", "/proc", "/sys").none { path == it || path.startsWith("$it/") }) { "系统虚拟路径不受文件管理器支持" }
+            requireOperation(listOf("/dev", "/proc", "/sys").none { path == it || path.startsWith("$it/") }, OperationProblem.PROTECTED_PATH) { "系统虚拟路径不受文件管理器支持" }
             return path
         }
     }
@@ -104,7 +104,7 @@ internal class ContainerNamespace(val rootfs: File, val mounts: List<FileMount>)
     }
     fun requireMutation(raw: String, protectMountRoots: Boolean = true): String {
         val path = guestPath(raw)
-        require(path != "/" && (!protectMountRoots || mounts.none { it.target == path })) { "不能修改根目录或映射根" }
+        requireOperation(path != "/" && (!protectMountRoots || mounts.none { it.target == path }), OperationProblem.PROTECTED_PATH) { "不能修改根目录或映射根" }
         return path
     }
 }

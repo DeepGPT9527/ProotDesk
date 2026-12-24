@@ -54,8 +54,16 @@ class McpEngineTools(private val engine: Engine, private val transfers: McpTrans
             try { val imageId = withTimeout(300_000) { action() }; transfers.complete(id, imageId) }
             catch (failure: Exception) {
                 // A staging file can itself be unwritable after the original failure.
-                runCatching { transfers.failed(id, failure) }
-                runCatching { engine.clientEvent("MCP archive transfer failed or cancelled", true) }
+                val cancelled = failure !is TimeoutCancellationException &&
+                    (failure is CancellationException || !currentCoroutineContext().isActive)
+                val cleanupFailed = runCatching { transfers.failed(id, failure) }.isFailure ||
+                    (cancelled && failure.suppressed.isNotEmpty())
+                runCatching {
+                    if (cleanupFailed) engine.clientEvent("MCP transfer cleanup incomplete", true)
+                    if (cancelled) engine.clientEvent("MCP archive transfer cancelled")
+                    else engine.clientEvent("MCP archive transfer failed", true)
+                }
+                if (failure is CancellationException) throw failure
             }
             finally { runCatching(onActivityChange) }
         }
@@ -71,7 +79,7 @@ class McpEngineTools(private val engine: Engine, private val transfers: McpTrans
         val schema = mcpObject(fields + if (write) mapOf("acknowledged" to mcpBool()) else emptyMap(), required + if (write) listOf("acknowledged") else emptyList())
         return McpTool(name, description + if (write) " Requires READ_WRITE and acknowledged=true; cancellation cannot undo committed writes." else "",
             feature, operation, schema, destructive) { args ->
-                if (write) require(args.getBoolean("acknowledged")) { "Explicit acknowledgement required" }
+                if (write) requireOperation(args.getBoolean("acknowledged"), OperationProblem.ACKNOWLEDGEMENT) { "Explicit acknowledgement required" }
                 action(args)
             }
     }
@@ -208,6 +216,8 @@ class McpEngineTools(private val engine: Engine, private val transfers: McpTrans
             "dataBase64" to mcpString(349528), "overwrite" to mcpBool(), "expectedSha256" to mcpString(64, true)), listOf("id", "path", "dataBase64"), true) {
             val encoded = it.getString("dataBase64"); require(encoded.length <= 349528)
             val bytes = Base64.getDecoder().decode(encoded); require(bytes.size <= 262144)
+            requireOperation(it.text("expectedSha256") == null || it.optBoolean("overwrite", false),
+                OperationProblem.REPLACE_REQUIRED) { "expectedSha256 requires explicit replacement" }
             engine.writeContainerFile(it.getString("id"), it.getString("path"), bytes, it.optBoolean("overwrite", false), it.text("expectedSha256"))
         },
         write("file_mkdir", McpFeature.FILE_MKDIR, "Create container directory through Engine", path, listOf("id", "path")) { engine.createContainerDirectory(it.getString("id"), it.getString("path")) },
@@ -254,19 +264,17 @@ class McpEngineTools(private val engine: Engine, private val transfers: McpTrans
             require(name.isNotEmpty() && name.none { ch -> ch.isISOControl() })
             val handle = it.getString("transferId")
             engine.requireRestoreNameAvailable(name)
-            val size = transfers.status(handle).getLong("size")
-            require(size > 0)
-            val input = transfers.sealForImport(handle)
-            transfers.report(handle, ContainerTransferProgress("read", 0, size))
+            val sealed = transfers.sealForImportWithSize(handle, requireNonEmpty = true)
+            transfers.report(handle, ContainerTransferProgress("read", 0, sealed.size))
             background(handle) {
-                engine.restoreContainerStream(input, size, name,
+                engine.restoreContainerStream(sealed.stream, sealed.size, name,
                     onProgress = { event -> transfers.report(handle, event) },
                     onPublished = { container -> transfers.complete(handle, containerId = container) })
                 null
             }
             transfers.status(handle)
         },
-        write("image_import", McpFeature.IMAGE_IMPORT, "Seal complete size/SHA256-verified upload and start asynchronous Engine import. Read transfer_status for DONE/FAILED; never supplies Android URI", mapOf(
+        write("image_import", McpFeature.IMAGE_IMPORT, "Seal complete size/SHA256-verified upload and start asynchronous Engine import. For a single image omit reference. Otherwise select an existing Docker RepoTag or OCI tag/digest. Read transfer_status for DONE/FAILED; never supplies Android URI", mapOf(
             "transferId" to mcpString(64), "reference" to mcpString(1024, true)), listOf("transferId")) {
             val handle = it.getString("transferId"); val input = transfers.sealForImport(handle); val reference = it.text("reference")
             background(handle) { input.use { stream -> engine.importImageStream(stream, reference) } }

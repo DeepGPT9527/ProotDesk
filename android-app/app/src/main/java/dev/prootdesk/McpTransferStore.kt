@@ -18,6 +18,8 @@ const val MCP_TRANSFER_MAX = 536870912L
 const val MCP_TRANSFER_QUOTA = 1073741824L
 const val MCP_TRANSFER_TTL_MS = 15 * 60 * 1000L
 
+internal class TransferUnavailable : IllegalStateException("Transfer unavailable")
+
 /** Only random in-memory handles address this private store; callers never supply a filename, Android URI or hostPath. */
 class McpTransferStore(private val root: File, private val onJobChange: () -> Unit = {}, private val now: () -> Long = System::currentTimeMillis) {
     private val jobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Job>()
@@ -43,13 +45,13 @@ class McpTransferStore(private val root: File, private val onJobChange: () -> Un
             if (!Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS)) Files.deleteIfExists(it.toPath())
         }
     }
-    private fun row(id: String): Transfer = rows[id]?.also { it.touched = now() } ?: error("Transfer unavailable")
+    private fun row(id: String): Transfer = rows[id]?.also { it.touched = now() } ?: throw TransferUnavailable()
     private fun new(direction: String, size: Long, sha: String?): Transfer {
         expire()
-        require(size in 0..MCP_TRANSFER_MAX && rows.values.sumOf { it.reserved } + size <= MCP_TRANSFER_QUOTA) { "Transfer quota exceeded" }
+        requireOperation(size in 0..MCP_TRANSFER_MAX && rows.values.sumOf { it.reserved } + size <= MCP_TRANSFER_QUOTA, OperationProblem.QUOTA) { "Transfer quota exceeded" }
         // Retain FAILED for status polling until the slot is needed by a new request.
         if (rows.size >= 4) rows.values.firstOrNull { it.state == "FAILED" && it.reserved == 0L }?.let { remove(it.id) }
-        require(rows.size < 4) { "Transfer handle limit" }
+        requireOperation(rows.size < 4, OperationProblem.HANDLE_LIMIT) { "Transfer handle limit" }
         val id = UUID.randomUUID().toString()
         val file = File(root, "$id.part")
         Files.newOutputStream(file.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).close()
@@ -57,15 +59,16 @@ class McpTransferStore(private val root: File, private val onJobChange: () -> Un
         return Transfer(id, file, direction, size, sha, now()).also { rows[id] = it }
     }
     @Synchronized fun beginUpload(size: Long, sha256: String): JSONObject {
-        require(sha256.matches(Regex("[a-f0-9]{64}"))) { "Lowercase SHA256 required" }
+        requireOperation(sha256.matches(Regex("[a-f0-9]{64}")), OperationProblem.INVALID_DIGEST) { "Lowercase SHA256 required" }
         return json(new("upload", size, sha256))
     }
     @Synchronized fun append(id: String, offset: Long, dataBase64: String): JSONObject {
         require(dataBase64.length <= 349528)
         val data = Base64.getDecoder().decode(dataBase64)
         require(data.size in 1..MCP_TRANSFER_CHUNK)
-        val r = row(id); require(r.state == "UPLOADING" && offset == r.size) { "Offset mismatch or upload sealed; query status before retrying" }
-        require(r.size + data.size <= r.expectedSize)
+        val r = row(id)
+        requireOperation(r.state == "UPLOADING" && offset == r.size && r.size + data.size <= r.expectedSize,
+            OperationProblem.UPLOAD_OFFSET) { "Offset mismatch or upload sealed; query status before retrying" }
         return staging(r) {
             require(Files.isRegularFile(r.file.toPath(), LinkOption.NOFOLLOW_LINKS) && r.file.length() == r.size)
             Files.newOutputStream(r.file.toPath(), StandardOpenOption.WRITE, StandardOpenOption.APPEND).use { it.write(data) }
@@ -77,18 +80,26 @@ class McpTransferStore(private val root: File, private val onJobChange: () -> Un
     // verification fails, the partial archive and digest must never be reused.
     private inline fun <T> staging(r: Transfer, action: () -> T): T = try { action() }
     catch (e: Exception) {
-        runCatching { failed(r.id) }.onFailure { e.addSuppressed(it) }
+        runCatching { failed(r.id, e) }.onFailure { e.addSuppressed(it) }
         throw e
     }
+    internal data class SealedUpload(val stream: InputStream, val size: Long)
+
     /** Verify full declared size and incremental digest before any Engine import effect. */
-    @Synchronized fun sealForImport(id: String): InputStream {
-        val r = row(id); require(r.direction == "upload" && r.state == "UPLOADING" && r.size == r.expectedSize)
-        return staging(r) {
+    @Synchronized fun sealForImport(id: String): InputStream = sealForImportWithSize(id).stream
+
+    @Synchronized internal fun sealForImportWithSize(id: String, requireNonEmpty: Boolean = false): SealedUpload {
+        val r = row(id)
+        requireOperation(r.direction == "upload" && r.state == "UPLOADING", OperationProblem.UPLOAD_OFFSET) { "Upload unavailable or sealed" }
+        requireOperation(r.size == r.expectedSize, OperationProblem.UPLOAD_INCOMPLETE) { "Upload incomplete" }
+        if (requireNonEmpty) require(r.size > 0)
+        val stream = staging(r) {
             val hash = r.digest.digest().joinToString("") { "%02x".format(it) }
-            require(MessageDigest.isEqual(hash.toByteArray(), r.expectedSha!!.toByteArray())) { "Transfer digest mismatch" }
+            requireOperation(MessageDigest.isEqual(hash.toByteArray(), r.expectedSha!!.toByteArray()), OperationProblem.DIGEST_MISMATCH) { "Transfer digest mismatch" }
             require(Files.isRegularFile(r.file.toPath(), LinkOption.NOFOLLOW_LINKS) && r.file.length() == r.size)
             Files.newInputStream(r.file.toPath()).also { r.stream = it; r.sha256 = hash; r.state = "IMPORTING" }
         }
+        return SealedUpload(stream, r.size)
     }
     @Synchronized fun beginExport(): JSONObject = json(new("download", MCP_TRANSFER_MAX, null))
     /** Bounded output implements quota even if Engine attempts to produce an oversized archive. */
@@ -98,7 +109,8 @@ class McpTransferStore(private val root: File, private val onJobChange: () -> Un
         return object : OutputStream() {
             override fun write(value: Int) { write(byteArrayOf(value.toByte()), 0, 1) }
             override fun write(bytes: ByteArray, off: Int, len: Int) = synchronized(this@McpTransferStore) {
-                require(r.state == "EXPORTING" && r.size + len <= MCP_TRANSFER_MAX)
+                require(r.state == "EXPORTING")
+                if (r.size + len > MCP_TRANSFER_MAX) throw ArchiveSizeExceeded()
                 raw.write(bytes, off, len); r.digest.update(bytes, off, len); r.size += len; r.touched = now()
             }
             override fun flush() = raw.flush()
@@ -140,12 +152,7 @@ class McpTransferStore(private val root: File, private val onJobChange: () -> Un
         if (r.state == "DONE" || r.state == "READY") return
         r.state = "FAILED"; r.touched = now()
         // No raw exception text, host paths or archive entries are returned to clients.
-        r.failure = when {
-            cause is TimeoutCancellationException -> "Transfer timed out. Check existing containers before retrying."
-            cause is ArchiveSizeExceeded -> "Archive exceeds the 512 MiB MCP limit. Use the app file picker."
-            cause is RestoreNameConflict -> RESTORE_NAME_HINT
-            cause is BackupConflict -> "Stop the container and other containers sharing its data before backup."
-            cause?.hasMappingFailure() == true -> MAPPING_RECOVERY_HINT
+        r.failure = cause?.mcpHint() ?: when {
             cause != null && fileErrorHint(cause) == R.string.files_space -> "Free up storage on the device before retrying."
             cause != null && fileErrorHint(cause) == R.string.files_denied -> "Check read and write access before retrying."
             r.progress?.stage == "publish" -> "Check the container name, available storage and active workspace mappings."
@@ -159,7 +166,9 @@ class McpTransferStore(private val root: File, private val onJobChange: () -> Un
     @Synchronized fun status(id: String): JSONObject = json(row(id))
     @Synchronized fun read(id: String, offset: Long, maxBytes: Int): JSONObject {
         require(offset >= 0 && maxBytes in 1..MCP_TRANSFER_CHUNK)
-        val r = row(id); require(r.direction == "download" && r.state == "READY" && offset <= r.size)
+        val r = row(id)
+        requireOperation(r.direction == "download" && r.state == "READY" && offset <= r.size,
+            OperationProblem.DOWNLOAD_OFFSET) { "Download not ready or offset invalid" }
         require(Files.isRegularFile(r.file.toPath(), LinkOption.NOFOLLOW_LINKS))
         val bytes = ByteArray(minOf(maxBytes.toLong(), r.size - offset).toInt())
         RandomAccessFile(r.file, "r").use { it.seek(offset); it.readFully(bytes) }

@@ -281,7 +281,7 @@ class VolumeStore(private val home: File, private val isTargetIdle: (File) -> Bo
             }
     }
     fun remove(id: String, containers: File) {
-        require(allReferences(containers).none { it.sourceId == id }) { "卷仍被容器或上一份配置引用" }
+        requireOperation(allReferences(containers).none { it.sourceId == id }, OperationProblem.VOLUME_IN_USE) { "卷仍被容器或上一份配置引用" }
         SafeFiles.deleteTree(path(id)); Files.deleteIfExists(definition(id).toPath())
     }
 }

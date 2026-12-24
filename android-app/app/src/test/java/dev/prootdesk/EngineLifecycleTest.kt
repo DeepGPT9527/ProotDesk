@@ -490,6 +490,10 @@ class EngineLifecycleTest {
         assertEquals("SUCCEEDED", engine.containerCreateTask("legacy")!!.state)
     }
 
+    private fun createLogs() = engine.logEntries.value.filter {
+        it.source == LogSource.ENGINE && it.message.startsWith("[container-create ")
+    }
+
     @Test fun engineOwnedAsyncCreatePublishesTaskAndCreatedContainer() = runBlocking {
         engine.pull("fixture:arm64")
         val image = engine.images.value.single().id
@@ -499,6 +503,11 @@ class EngineLifecycleTest {
         assertEquals(image, result.imageId)
         assertEquals("async-created", engine.containers.value.single { it.id == result.containerId }.name)
         withTimeout(2000) { while (engine.activityCount() != 0) delay(10) }
+        val logs = createLogs()
+        for (stage in listOf("waiting-image-lock", "image-lock-acquired", "clone", "mount-initialization", "committed")) {
+            assertTrue(stage, logs.any { it.message.contains("stage=$stage") })
+        }
+        assertTrue(logs.all { it.level == "INFO" })
     }
 
     @Test fun explicitAsyncCreateCancelWaitsForCloneAndCleansTarget() = runBlocking {
@@ -514,6 +523,40 @@ class EngineLifecycleTest {
         assertTrue(engine.containers.value.isEmpty())
         assertTrue(engine.images.value.any { it.id == image })
         assertEquals(0, engine.activityCount())
+        val logs = createLogs()
+        assertTrue(logs.any { it.message.contains("stage=clone cancelled") })
+        assertTrue(logs.all { it.level == "INFO" && !it.message.contains("failed", ignoreCase = true) })
+    }
+
+    @Test fun cancelledCreateWithUnresolvedStagingWarnsWithoutReportingCreationFailure() = runBlocking {
+        val image = engine.pull("fixture:arm64")
+        blockedClone = ControlledProcess("cloning\n")
+        val taskId = engine.launchContainerCreate(image, "pending-cleanup")
+        assertTrue(cloneEntered.await(5, TimeUnit.SECONDS))
+        val id = engine.containerCreateTask(taskId)!!.containerId
+        // A separate legacy staging directory requires review even after our own clone is reaped.
+        val legacy = File(home, "containers/.staging-clone-$id-fixture")
+        assertTrue(legacy.mkdir())
+        engine.cancelContainerCreate(taskId)
+        assertEquals(CreateTaskStore.CLEANUP_PENDING, engine.containerCreateTask(taskId)!!.state)
+        assertTrue(legacy.isDirectory)
+        val logs = createLogs()
+        assertTrue(logs.any { it.level == "WARN" && it.message.contains("cleanup pending") })
+        assertFalse(logs.any { it.message.contains("failed", ignoreCase = true) })
+    }
+
+    @Test fun committedCreateWarnsIfTaskStatusCannotBeSaved() = runBlocking {
+        val image = engine.pull("fixture:arm64")
+        blockedClone = ControlledProcess("cloning\n")
+        val taskId = engine.launchContainerCreate(image, "persistence-failure")
+        assertTrue(cloneEntered.await(5, TimeUnit.SECONDS))
+        val id = engine.containerCreateTask(taskId)!!.containerId
+        val record = File(home, "create-tasks/$taskId.json")
+        assertTrue(record.delete() && record.mkdir())
+        blockedClone!!.finish(0)
+        withTimeout(5000) { engine.logEntries.first { logs -> logs.any { it.message.contains("interrupted status could not be saved") } } }
+        assertTrue(engine.containers.value.any { it.id == id })
+        assertTrue(createLogs().any { it.level == "WARN" && it.message.contains("terminal task status could not be saved") })
     }
 
     @Test fun cancelledCreateReapsCloneAndCleansOnlyItsOwnStaging() = runBlocking {
@@ -556,6 +599,7 @@ class EngineLifecycleTest {
         assertTrue(runCatching { engine.create(engine.images.value.single().id, "failed") }.isFailure)
         assertTrue(engine.containers.value.isEmpty()); assertTrue(File(home, "containers").listFiles().orEmpty().isEmpty())
         assertEquals(0, engine.activityCount())
+        assertTrue(createLogs().any { it.level == "ERROR" && it.message.contains("stage=clone failed") })
     }
     @Test fun metadataCommitFailureRollsBackRootfsAndVolume() = runBlocking {
         engine.pull("fixture:arm64"); failMetaCommit = true

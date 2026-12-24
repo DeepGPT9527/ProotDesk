@@ -82,9 +82,13 @@ class EngineStopRecoveryTest {
     }
     private fun row(id: String) = engine.containers.value.first { it.id == id }
     private suspend fun editOther() = engine.editAndRestart("two", listOf("echo", "changed"), emptyMap(), "/", null, emptyList(), false)
-    private fun inventory(): Mutex = Engine::class.java.getDeclaredField("inventory").let { it.isAccessible = true; it.get(engine) as Mutex }
-    private fun mainProcess(id: String): Process? = Engine::class.java.getDeclaredField("processes").let {
-        it.isAccessible = true; (it.get(engine) as Map<*, *>)[id] as? Process
+    private fun inventory(): Mutex = Engine::class.java.getDeclaredField("catalog").let {
+        it.isAccessible = true
+        (it.get(engine) as EngineInventory).inventoryMutex
+    }
+    private fun mainProcess(id: String): Process? = Engine::class.java.getDeclaredField("registry").let {
+        it.isAccessible = true
+        (it.get(engine) as ContainerProcesses).main(id)
     }
 
     @Test fun failedStopPreservesGenerationReleasesOtherConfigAndCanRecover() = runBlocking {

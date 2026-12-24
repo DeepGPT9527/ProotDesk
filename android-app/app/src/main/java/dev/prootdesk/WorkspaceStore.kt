@@ -56,7 +56,7 @@ class WorkspaceStore(home: File, private val isTargetIdle: (File) -> Boolean = {
     }
     fun createEmpty(relative: String, kind: MountKind): File {
         val file = path(relative)
-        require(!Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) { "映射来源已存在，不覆盖" }
+        requireOperation(!Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS), OperationProblem.MAPPING_EXISTS) { "映射来源已存在，不覆盖" }
         parents(file)
         if (kind == MountKind.FILE) Files.createFile(file.toPath(), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
         else Files.createDirectory(file.toPath(), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
@@ -93,7 +93,7 @@ class WorkspaceStore(home: File, private val isTargetIdle: (File) -> Boolean = {
     }
     suspend fun copyFrom(source: File, relative: String, kind: MountKind): File {
         val dest = path(relative)
-        require(!Files.exists(dest.toPath(), LinkOption.NOFOLLOW_LINKS)) { "映射来源已存在，不覆盖" }
+        requireOperation(!Files.exists(dest.toPath(), LinkOption.NOFOLLOW_LINKS), OperationProblem.MAPPING_EXISTS) { "映射来源已存在，不覆盖" }
         parents(dest)
         core(listOf("copy-path", source.canonicalPath, dest.canonicalPath))
         return existing(relative, kind)

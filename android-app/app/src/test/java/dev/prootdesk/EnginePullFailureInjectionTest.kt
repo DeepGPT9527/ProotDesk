@@ -102,10 +102,9 @@ class EnginePullFailureInjectionTest {
     // Observe the real root launch completion without installing a global uncaught handler.
     // No production seam is added and no Engine field is changed.
     private fun runner(id: String): Job {
-        val runsField = Engine::class.java.getDeclaredField("pullRuns").apply { isAccessible = true }
-        val runs = runsField.get(engine) as Map<*, *>
-        val run = checkNotNull(runs[id])
-        return run.javaClass.getDeclaredField("job").apply { isAccessible = true }.get(run) as Job
+        val pulls = Engine::class.java.getDeclaredField("pulls").apply { isAccessible = true }.get(engine)
+        val runs = PullCoordinator::class.java.getDeclaredField("runs").apply { isAccessible = true }.get(pulls) as Map<*, *>
+        return (runs[id] as PullRun).job
     }
 
     private suspend fun completion(job: Job): Throwable? {
@@ -127,6 +126,25 @@ class EnginePullFailureInjectionTest {
         assertEquals(PullState.FAILED, PullTaskStore(home).get(id).state)
         assertEquals(0, engine.activityCount())
         assertTrue(p.stdout.closed)
+    }
+
+    @Test(timeout = 10000) fun pullJournalDistinguishesProgressRetriesAndTerminalErrors() = runBlocking {
+        val id = engine.enqueuePull("fixture:levels")
+        val p = process(); val job = runner(id)
+        p.finish(1, """
+            {"stage":"resolve","message":"[failed] is ordinary text"}
+            {"stage":"mirror-error","message":"one source unavailable"}
+            {"stage":"retry","message":"trying again"}
+            {"stage":"error","message":"all sources unavailable"}
+        """.trimIndent())
+        assertNull(completion(job))
+        val logs = engine.logEntries.value.filter { it.source == LogSource.PULL && it.scope == id }
+        fun level(stage: String) = logs.single { it.message.startsWith("$stage:") }.level
+        assertEquals("INFO", level("resolve"))
+        assertEquals("WARN", level("mirror-error"))
+        assertEquals("WARN", level("retry"))
+        assertEquals("ERROR", level("error"))
+        assertEquals("ERROR", logs.single { it.message.startsWith("[pull ") }.level)
     }
 
     @Test(timeout = 10000) fun pullFailureRetainsSanitizedCoreErrorWithoutCredentials() = runBlocking {

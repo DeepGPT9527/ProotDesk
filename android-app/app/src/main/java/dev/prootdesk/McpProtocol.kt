@@ -67,14 +67,6 @@ class McpHttpGuard(private val store: McpAccessStore, private val localAddresses
         JSONObject().put("error", message).toString(), headers)
 }
 
-internal const val RESTORE_NAME_HINT = "A container with this name already exists. Choose a different name."
-internal const val MAPPING_RECOVERY_HINT =
-    "A mapping source is missing, has the wrong type or uses a symbolic link. Restore the original file or directory, " +
-        "or stop the container and repair the mapping in More > Edit configuration."
-
-internal fun Throwable.hasMappingFailure(): Boolean =
-    generateSequence(this) { it.cause }.take(8).any { it is MappingSourceUnavailable }
-
 data class McpTool(
     val name: String, val description: String, val feature: McpFeature, val operation: McpOperation,
     val schema: JSONObject, val destructive: Boolean = false,
@@ -258,12 +250,8 @@ class McpDispatcher(
                 } catch (e: CancellationException) { throw e }
                 catch (failure: Exception) {
                     runCatching { audit("MCP ${tool.name} failed") }
-                    val detail = when {
-                        tool.name == "terminal_open" && failure is ShellUnavailable -> failure.problem.description
-                        failure is RestoreNameConflict -> RESTORE_NAME_HINT
-                        failure.hasMappingFailure() -> MAPPING_RECOVERY_HINT
-                        else -> "Engine operation failed; inspect local UI logs. No success is asserted; committed writes cannot be undone by cancellation."
-                    }
+                    val detail = failure.mcpHint(tool.name)
+                        ?: "Engine operation failed; inspect local UI logs. No success is asserted; committed writes cannot be undone by cancellation."
                     JSONObject().put("isError", true).put("content", JSONArray().put(JSONObject().put("type", "text")
                         .put("text", detail)))
                 }

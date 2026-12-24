@@ -233,8 +233,10 @@ class EnginePullControlTest {
     @Test(timeout = 10000) fun compatibilityPullWaitsUntilCompletionAndReturnsImageId() = runBlocking {
         val pulling = async(Dispatchers.IO) { engine.pull("fixture:latest") }; val p = pullStarted()
         val id = engine.pullTasks.value.single().id
+        assertEquals(1, engine.activityCount())
         assertNull(withTimeoutOrNull(100) { pulling.await() }); p.finish(0)
         assertEquals(id, withTimeout(5000) { pulling.await() }); assertEquals(id, engine.images.value.single().id)
+        assertEquals(0, engine.activityCount())
     }
     @Test(timeout = 10000) fun cancellingCompatibilityCallerCleansItsBackgroundProcess() = runBlocking {
         val pulling = async(Dispatchers.IO) { engine.pull("fixture:latest") }; val p = pullStarted(); val id = engine.pullTasks.value.single().id
@@ -252,6 +254,103 @@ class EnginePullControlTest {
         val controls = List(6) { n -> async(Dispatchers.IO) { runCatching { if (n % 2 == 0) engine.pausePull(id) else engine.removePull(id) } } }.awaitAll()
         assertTrue(controls.all { it.isSuccess }); assertTrue(engine.pullTasks.value.isEmpty())
         assertEquals(0, pulls.count { it.isAlive }); assertEquals(0, engine.activityCount())
+    }
+    @Test(timeout = 15000) fun pullRefreshAndRecheckPreserveRunningContainerAndExecOwnership() = runBlocking {
+        val id = container()
+        engine.start(id)
+        val executing = async(Dispatchers.IO) { engine.exec(id, listOf("hold-exec")) }
+        withTimeout(5000) { while (engine.execProcessCount() != 1) delay(5) }
+        val other = engine.enqueuePull("fixture:other")
+        progress(other)
+        assertEquals(3, engine.activityCount())
+
+        pullStarted(2).finish(0)
+        taskState(other, PullState.DONE)
+        engine.recheckCreates()
+        assertEquals(Status.RUNNING, row(id).state)
+        assertEquals(2, engine.images.value.size)
+        assertEquals(2, engine.activityCount())
+
+        engine.stop(id)
+        assertTrue(withTimeout(5000) { executing.await() }.contains("exec exit 143"))
+        engine.awaitExitCleanup()
+        assertEquals(Status.STOPPED, row(id).state)
+        assertEquals(0, engine.execProcessCount())
+        assertEquals(0, engine.activityCount())
+    }
+
+    @Test(timeout = 15000) fun shutdownRejectsNewWorkWhileAnExistingTransferIsClosing() = runBlocking {
+        val id = container()
+        val paused = engine.enqueuePull("fixture:paused")
+        progress(paused)
+        engine.pausePull(paused)
+        val started = CompletableDeferred<Unit>()
+        val closing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        assertTrue(engine.documentTransfers.start(restoring = false) {
+            try {
+                started.complete(Unit)
+                awaitCancellation()
+            } finally {
+                closing.complete(Unit)
+                withContext(NonCancellable) { release.await() }
+            }
+        })
+        withTimeout(3000) { started.await() }
+        val shutdown = async(Dispatchers.IO) { engine.shutdown() }
+        try {
+            withTimeout(3000) { closing.await() }
+            assertTrue(runCatching { engine.enqueuePull("fixture:late") }.exceptionOrNull() is IllegalStateException)
+            assertTrue(runCatching { engine.resumePull(paused) }.exceptionOrNull() is IllegalStateException)
+            assertTrue(runCatching { engine.enqueueUpgrade(id, true) }.exceptionOrNull() is IllegalStateException)
+        } finally {
+            release.complete(Unit)
+        }
+        shutdown.await()
+        assertTrue(engine.upgradeTasks.value.isEmpty())
+        assertEquals(2, engine.pullTasks.value.size)
+        assertEquals(PullState.PAUSED, engine.pullTasks.value.single { it.id == paused }.state)
+        assertEquals(2, pulls.size)
+        assertEquals(0, engine.activityCount())
+    }
+
+    @Test(timeout = 15000) fun shutdownInterruptsActivePullButPreservesUserPauseAcrossRestart() = runBlocking {
+        val paused = engine.enqueuePull("fixture:paused")
+        progress(paused)
+        engine.pausePull(paused)
+        val active = engine.enqueuePull("fixture:active")
+        progress(active)
+        engine.shutdown()
+
+        assertEquals(0, engine.activityCount())
+        assertTrue(pulls.none { it.isAlive })
+        // Loading the store also maps stale RUNNING rows to INTERRUPTED. Check the actual shutdown write.
+        fun savedState(id: String) = JSONObject(File(home, "pull-tasks/$id.json").readText()).getString("state")
+        assertEquals("INTERRUPTED", savedState(active))
+        assertEquals("PAUSED", savedState(paused))
+
+        engine = Engine(context, ::launch) {}
+        val restored = engine.pullTasks.value.associateBy { it.id }
+        assertEquals(PullState.INTERRUPTED, restored.getValue(active).state)
+        assertEquals(37L, restored.getValue(active).downloadedBytes)
+        engine.resumePull(active)
+        val resumed = pullStarted(3)
+        assertEquals(pin, builders.last().environment()["PROOTDESK_PIN_DIGEST"])
+        resumed.finish(0)
+        taskState(active, PullState.DONE)
+        assertEquals(active, engine.images.value.single().id)
+        assertEquals(PullState.PAUSED, engine.pullTasks.value.single { it.id == paused }.state)
+        assertCache()
+    }
+    @Test fun pullControlsRejectMalformedIdsBeforeLookingUpTasks() = runBlocking {
+        for (id in listOf("", "../task", "a".repeat(65))) {
+            assertTrue(runCatching { engine.pausePull(id) }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { engine.removePull(id) }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { engine.resumePull(id) }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { engine.retryPull(id) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertTrue(engine.pullTasks.value.isEmpty())
+        assertTrue(pulls.isEmpty())
     }
     @Test(timeout = 10000) fun interruptedAndPausedTasksCanBeRemovedWithoutLaunchingAnything() = runBlocking {
         engine.shutdown(); val store = PullTaskStore(home)

@@ -40,12 +40,45 @@ class McpContainerTransferTest {
         File(directory, "meta.json").writeText(JSONObject().put("schemaVersion", 3).put("imageId", "sample")
             .put("name", "original").put("mounts", JSONArray(mounts.map { it.json() })).toString())
     }
+    @Volatile private var holdBackup = false
+    @Volatile private var backupStarted = false
+    private class HeldProcess : Process() {
+        private val done = java.util.concurrent.CountDownLatch(1)
+        override fun isAlive() = done.count > 0
+        override fun destroy() = done.countDown()
+        override fun waitFor(): Int { done.await(); return 143 }
+        override fun exitValue(): Int { if (isAlive) throw IllegalThreadStateException(); return 143 }
+        override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
+        override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
+        override fun getOutputStream() = ByteArrayOutputStream()
+    }
+
     private fun launch(builder: ProcessBuilder): Process {
         val args = builder.command()
-        check(args[1] == "container-backup" || args[1] == "container-restore")
+        if (args.first().endsWith("/libproot.so")) return HeldProcess()
+        if (args[1] == "container-backup" && holdBackup) {
+            backupStarted = true
+            return HeldProcess()
+        }
+        check(args[1] in setOf("container-backup", "container-restore", "image-export", "image-import", "fs-write", "copy-path"))
         if (goCore != null) {
             args[0] = goCore
             return builder.start()
+        }
+        if (args[1] == "copy-path") {
+            File(args[2]).copyTo(File(args[3]))
+            return completed("""{"stage":"complete","message":"OK"}""")
+        }
+        if (args[1] == "fs-write") return completed("""{"stage":"fs","type":"error","message":"expected SHA256 mismatch"}""", 1)
+        if (args[1] == "image-export") {
+            File(args[3]).writeText(args[4])
+            return completed("""{"stage":"complete","message":"OK"}""")
+        }
+        if (args[1] == "image-import") {
+            val issue = if (File(args[2]).readText() == "docker")
+                "Docker-save is ambiguous or requested reference is absent; select an existing RepoTag"
+            else "OCI index is ambiguous or requested reference is absent"
+            return completed("""{"stage":"error","message":"prepare new destination: $issue"}""", 1)
         }
         val target = File(args[3])
         val stage = if (args[1] == "container-backup") {
@@ -60,15 +93,16 @@ class McpContainerTransferTest {
             "unpack"
         }
         val output = """{"type":"progress","stage":"$stage","bytes":${data.size}}"""
-        return object : Process() {
-            override fun isAlive() = false
-            override fun waitFor() = 0
-            override fun exitValue() = 0
-            override fun destroy() {}
-            override fun getInputStream() = ByteArrayInputStream(output.toByteArray())
-            override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
-            override fun getOutputStream() = ByteArrayOutputStream()
-        }
+        return completed(output)
+    }
+    private fun completed(output: String, code: Int = 0) = object : Process() {
+        override fun isAlive() = false
+        override fun waitFor() = code
+        override fun exitValue() = code
+        override fun destroy() {}
+        override fun getInputStream() = ByteArrayInputStream(output.toByteArray())
+        override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
+        override fun getOutputStream() = ByteArrayOutputStream()
     }
     @Before fun setup() {
         // Exercise the same OS-managed user directory alias as an Android owner profile.
@@ -227,8 +261,10 @@ class McpContainerTransferTest {
             "sha256" to "0".repeat(64), "acknowledged" to true))).getString("transferId")
         call("transfer_upload_append", mcpJson("transferId" to upload, "offset" to 0,
             "dataBase64" to "AQ==", "acknowledged" to true))
-        call("container_restore", mcpJson("transferId" to upload, "name" to "restored",
+        val hint = call("container_restore", mcpJson("transferId" to upload, "name" to "restored",
             "acknowledged" to true), fails = true)
+        assertTrue(hint, hint.contains("SHA-256 mismatch") && hint.contains("transfer_upload_begin"))
+        assertEquals(hint, status(upload).getString("error"))
         assertEquals("FAILED", status(upload).getString("state"))
         assertTrue(File(home, "mcp/transfers").list()!!.isEmpty())
         assertEquals("original", engine.containers.value.single().id)
@@ -251,5 +287,138 @@ class McpContainerTransferTest {
             assertFalse(it.contains("notes"))
         }
         assertFalse(File(home, "mapping-root/notes").exists())
+    }
+
+    private fun upload(bytes: ByteArray): String {
+        val id = JSONObject(call("transfer_upload_begin", mcpJson("size" to bytes.size, "sha256" to sha(bytes),
+            "acknowledged" to true))).getString("transferId")
+        call("transfer_upload_append", mcpJson("transferId" to id, "offset" to 0,
+            "dataBase64" to b64.encodeToString(bytes), "acknowledged" to true))
+        return id
+    }
+
+    @Test fun staleFileDigestSuggestsReviewWithoutExposingPathsOrReplacingBytes() {
+        val args = mcpJson("id" to "original", "path" to "/etc/value", "dataBase64" to "AQ==",
+            "overwrite" to true, "expectedSha256" to "0".repeat(64), "acknowledged" to true)
+        val hint = call("file_write", args, true)
+        assertTrue(hint, hint.contains("file_read") && hint.contains("expectedSha256"))
+        assertFalse(hint.contains("/etc/value") || hint.contains("0".repeat(64)))
+        assertEquals("root", File(home, "containers/original/rootfs/etc/value").readText())
+        assertTrue(engine.logEntries.value.any { it.message == "fs: error" && it.level == "ERROR" })
+        assertFalse(engine.logEntries.value.toString().contains("0".repeat(64)))
+        assertTrue(call("file_write", args.put("overwrite", false), true).contains("overwrite=true"))
+        assertTrue(call("file_write", args.put("overwrite", true).put("expectedSha256", "bad"), true).contains("64-digit"))
+        val protected = call("file_delete", mcpJson("id" to "original", "path" to "/data", "acknowledged" to true), true)
+        assertTrue(protected, protected.contains("mount points"))
+        assertArrayEquals(data, File(home, "volumes/volume/test").readBytes())
+    }
+
+    @Test fun rejectedChangesExplainDependenciesAndLeaveResourcesIntact() = runBlocking {
+        fun remove(tool: String, id: String) = call(tool, mcpJson("id" to id, "acknowledged" to true), true)
+        val volume = remove("volume_remove", "volume")
+        assertTrue(volume, volume.contains("previous") && volume.contains("volumes_list"))
+        assertTrue(remove("image_remove", "sample").contains("containers_list"))
+        assertTrue(remove("terminal_open", "original").contains("running container"))
+        val duplicate = call("mapping_source_create", mcpJson("path" to "notes", "kind" to "FILE", "acknowledged" to true), true)
+        assertTrue(duplicate, duplicate.contains("mapping_sources_list") && !duplicate.contains("notes"))
+        val handle = upload("new value".toByteArray())
+        call("mapping_source_import", mcpJson("path" to "notes", "transferId" to handle, "acknowledged" to true))
+        assertEquals(duplicate, finish(handle, "FAILED").getString("error"))
+        assertEquals("mapped", File(home, "mapping-root/notes").readText())
+        assertArrayEquals(data, File(home, "volumes/volume/test").readBytes())
+        withTimeout(5000) { while (registry.activeTransfers != 0) delay(10) }
+        assertTrue(engine.logEntries.value.any { it.message == "MCP archive transfer failed" && it.level == "ERROR" })
+    }
+
+    @Test fun runningEditNeedsExplicitRestartAndDoesNotChangeTheSavedConfiguration() {
+        val args = mcpJson("id" to "original", "acknowledged" to true)
+        call("container_start", args)
+        assertTrue(call("container_start", args, true).contains("already running"))
+        val before = File(home, "containers/original/meta.json").readText()
+        val edit = mcpJson("id" to "original", "cmd" to null, "ports" to null,
+            "env" to mcpJson("KEY" to "private-setting"), "workdir" to "/", "mounts" to JSONArray(),
+            "restart" to false, "acknowledged" to true)
+        val hint = call("container_config_write", edit, true)
+        assertTrue(hint, hint.contains("restart=true") && !hint.contains("private-setting"))
+        assertEquals(before, File(home, "containers/original/meta.json").readText())
+        assertEquals(Status.RUNNING, engine.containers.value.single().state)
+        call("container_stop", args)
+        val meta = File(home, "containers/original/meta.json")
+        meta.writeText(JSONObject(meta.readText()).put("supersededById", "private-candidate").toString())
+        val replaced = call("container_start", args, true)
+        assertTrue(replaced, replaced.contains("upgrade_rollback") && !replaced.contains("private-candidate"))
+    }
+
+    @Test fun incompleteAndReplayedChunksCanResumeAtTheReportedOffset() = runBlocking {
+        val bytes = byteArrayOf(1, 2)
+        val handle = JSONObject(call("transfer_upload_begin", mcpJson("size" to 2, "sha256" to sha(bytes),
+            "acknowledged" to true))).getString("transferId")
+        val args = mcpJson("transferId" to handle, "acknowledged" to true)
+        val wrongDirection = call("transfer_read", mcpJson("transferId" to handle, "offset" to 0), true)
+        assertTrue(wrongDirection, wrongDirection.contains("READY") && wrongDirection.contains("nextOffset"))
+        assertTrue(call("container_restore", JSONObject(args.toString()).put("name", "new"), true).contains("incomplete"))
+        val chunk = JSONObject(args.toString()).put("offset", 0).put("dataBase64", "AQ==")
+        call("transfer_upload_append", chunk)
+        assertTrue(call("transfer_upload_append", chunk, true).contains("transfer_status"))
+        assertTrue(call("image_import", args, true).contains("expectedSize"))
+        assertEquals("UPLOADING", status(handle).getString("state"))
+        assertEquals(1L, status(handle).getLong("size"))
+        call("transfer_upload_append", chunk.put("offset", 1).put("dataBase64", "Ag=="))
+        call("mapping_source_import", args.put("path", "resumed"))
+        finish(handle, "DONE")
+        assertArrayEquals(bytes, File(home, "mapping-root/resumed").readBytes())
+    }
+
+    @Test fun unknownImageReferencesGiveFormatSpecificAdviceWithoutPublishing() = runBlocking {
+        files(File(home, "images/sample"))
+        for ((format, selection) in listOf("docker" to "RepoTag", "oci" to "OCI tag")) {
+            val archive = ByteArrayOutputStream()
+            engine.exportImageStream("sample", archive, format)
+            val handle = upload(archive.toByteArray())
+            call("image_import", mcpJson("transferId" to handle, "reference" to "private:absent", "acknowledged" to true))
+            val result = finish(handle, "FAILED")
+            val hint = result.getString("error")
+            assertTrue(hint, hint.contains(selection) && hint.contains("omit reference") && hint.contains("new upload"))
+            assertTrue(result.isNull("imageId"))
+            assertFalse(result.toString().contains("private:absent") || engine.logEntries.value.toString().contains("private:absent"))
+            assertEquals("sample", engine.images.value.single().id)
+            assertTrue(File(home, "mcp/transfers").list()!!.isEmpty())
+        }
+    }
+
+    @Test fun removingAnActiveBackupReportsCancellationWithoutFailure() = runBlocking {
+        holdBackup = true
+        val id = JSONObject(call("container_backup", mcpJson("id" to "original"))).getString("transferId")
+        withTimeout(5000) { while (!backupStarted) delay(10) }
+        call("transfer_remove", mcpJson("transferId" to id, "acknowledged" to true))
+        withTimeout(5000) { while (registry.activeTransfers != 0) delay(10) }
+        val removed = call("transfer_status", mcpJson("transferId" to id), true)
+        assertTrue(removed, removed.contains("expired") && !removed.contains(id))
+        val events = engine.logEntries.value.filter { it.message.startsWith("MCP archive transfer") }
+        assertEquals("MCP archive transfer cancelled", events.single().message)
+        assertEquals("INFO", events.single().level)
+        assertTrue(engine.logEntries.value.none { it.level == "ERROR" })
+        assertTrue(File(home, "mcp/transfers").list()!!.isEmpty())
+        assertArrayEquals(data, File(home, "volumes/volume/test").readBytes())
+    }
+
+    @Test fun restoreRejectsDownloadAndEmptyUploadsAtomicallyUnderSeal() = runBlocking {
+        holdBackup = true
+        val download = JSONObject(call("container_backup", mcpJson("id" to "original"))).getString("transferId")
+        withTimeout(5000) { while (!backupStarted) delay(10) }
+        val wrongDirection = call("container_restore", mcpJson("transferId" to download, "name" to "restored",
+            "acknowledged" to true), fails = true)
+        assertTrue(wrongDirection, wrongDirection.contains("transfer_status"))
+        assertEquals("EXPORTING", status(download).getString("state"))
+        call("transfer_remove", mcpJson("transferId" to download, "acknowledged" to true))
+        withTimeout(5000) { while (registry.activeTransfers != 0) delay(10) }
+
+        val empty = JSONObject(call("transfer_upload_begin", mcpJson("size" to 0,
+            "sha256" to sha(byteArrayOf()), "acknowledged" to true))).getString("transferId")
+        call("container_restore", mcpJson("transferId" to empty, "name" to "restored",
+            "acknowledged" to true), fails = true)
+        assertEquals("UPLOADING", status(empty).getString("state"))
+        call("transfer_remove", mcpJson("transferId" to empty, "acknowledged" to true))
+        assertTrue(File(home, "mcp/transfers").list()!!.isEmpty())
     }
 }
